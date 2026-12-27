@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#10251d"><title>Raky Remote</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="top"><div class="brand"><span class="logo">R</span><div><h1>Raky Remote</h1><p>Central de controle Android</p></div></div><span id="status" class="status offline">● Desconectado</span></header>
+    <section class="intro"><p class="eyebrow">CONTROLE REMOTO</p><h2>Seu dispositivo, sob seu comando.</h2><p>Conecte seu próprio Android para visualizar a tela e enviar comandos autorizados.</p></section>
+    <section class="panel">
+      <div class="section-head"><div><h3>Tela do dispositivo</h3><p id="device-label">Aguardando conexão do Android</p></div><span class="live">● AO VIVO</span></div>
+      <div class="screen"><video id="screen" autoplay playsinline muted></video><div id="placeholder" class="placeholder"><div class="phone">▯</div><strong>Nenhuma tela recebida</strong><span>O vídeo aparecerá aqui quando o app Android estiver conectado.</span></div></div>
+      <div class="actions"><button data-command="screenshot" class="primary">▣ Tirar print</button><button data-command="scroll_down">↓ Rolar para baixo</button><button data-command="scroll_up">↑ Rolar para cima</button><button data-command="back">↶ Voltar</button></div>
+    </section>
+    <section class="panel">
+      <div class="section-head"><div><h3>Automação de toques</h3><p>Comandos executados no aparelho após autorização.</p></div></div>
+      <div class="grid"><label>Intervalo (ms)<input id="interval" type="number" min="100" max="10000" value="500"></label><label>Repetições<input id="repeats" type="number" min="1" max="10000" value="10"></label></div>
+      <div class="actions"><button data-command="autoclick_start" class="primary">▶ Iniciar</button><button data-command="autoclick_stop" class="danger">■ Parar</button></div>
+      <p class="hint">Os pontos de toque e a permissão de acessibilidade serão configurados no Android. O painel não tenta contornar proteções de jogos ou do sistema.</p>
+    </section>
+    <details class="panel"><summary>Configuração de conexão</summary><label>Endereço seguro do servidor (WSS)<input id="server" type="url" placeholder="wss://seu-servidor.example"></label><label>Token temporário do dispositivo<input id="token" type="password" autocomplete="off" placeholder="Cole o token de pareamento"></label><div class="actions"><button id="connect" class="primary">Conectar</button><button id="disconnect">Desconectar</button></div><p class="hint">Use somente um servidor seu com WSS e pareamento autenticado. Não coloque senhas permanentes no site.</p></details>
+    <section class="panel"><h3>Últimos prints</h3><p id="prints-empty" class="hint">Os prints aparecerão aqui depois que o Android enviar uma captura.</p><div id="prints" class="prints"></div></section>
+    <footer>Raky Remote · Projeto pessoal · Controle visível e autorizado</footer>
+    <div id="notice" role="status" aria-live="polite"></div>
+  </main><script src="app.js"></script>
+</body></html>

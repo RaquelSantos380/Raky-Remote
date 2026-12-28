@@ -21,8 +21,8 @@ class RemoteAccessibilityService : AccessibilityService() {
             val service = instance ?: return
             when (json.optString("type")) {
                 "control" -> when (json.optString("action")) {
-                    "back" -> service.performGlobalAction(GLOBAL_ACTION_BACK)
-                    "home" -> service.performGlobalAction(GLOBAL_ACTION_HOME)
+                    "back" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                    "home" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
                     "scroll_up" -> service.swipe(0.5f, 0.78f, 0.5f, 0.28f)
                     "scroll_down" -> service.swipe(0.5f, 0.28f, 0.5f, 0.78f)
                 }

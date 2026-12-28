@@ -1,32 +1,28 @@
 # Aplicativo Android Raky Remote
 
-Projeto Android nativo em Kotlin, com build automatizado pelo GitHub Actions.
+## Nesta versão
 
-## Implementado nesta primeira etapa
+- Login e pareamento com a mesma conta do painel.
+- Autorização de captura pelo diálogo oficial do Android (MediaProjection).
+- Serviço em primeiro plano com notificação persistente e ação **Parar**.
+- Sinalização privada Supabase Realtime para oferta, resposta e candidatos ICE.
+- WebRTC com transmissão de tela para o painel.
+- DataChannel para comandos de toque, rolagem, voltar e início.
+- Os toques dependem de ativar manualmente o serviço de acessibilidade nas configurações do Android.
 
-- Estrutura Gradle/Kotlin e manifesto Android.
-- Tela inicial com pedido de consentimento de captura via MediaProjection.
-- Serviço em primeiro plano com notificação persistente enquanto a captura está autorizada.
-- Atalho para abrir as configurações de acessibilidade do Android.
-- Serviço de acessibilidade declarado, sem coletar conteúdo de tela nem executar comandos ainda.
-- Botão local para encerrar o serviço de captura.
-- Workflow que compila um APK de depuração e publica o arquivo como artefato do GitHub Actions.
+## Instalação e primeiro uso
 
-## Ainda não implementado
+1. Instale o APK atualizado.
+2. Entre com a mesma conta do site e confirme que o aparelho está pareado.
+3. Toque em **Autorizar captura da tela** e confirme o diálogo do Android.
+4. Toque em **Configurar acessibilidade** e ative Raky Remote se quiser usar toques e navegação.
+5. No site, toque em **Conectar Android**.
+6. No celular, leia a solicitação e toque em **Aceitar**.
+7. A tela deverá aparecer no painel; use **Desconectar** no site ou **Parar** na notificação para encerrar.
 
-- Login Supabase no aplicativo e pareamento seguro do aparelho.
-- Captura efetiva de frames e codificação de vídeo.
-- WebRTC e sinalização com o painel web.
-- Recepção de comandos autenticados e despacho de gestos.
-- Teste em aparelho físico.
+## Limites importantes
 
-**Este APK inicial é apenas uma base de instalação e teste de permissões. Ele NÃO transmite a tela ao computador e NÃO permite controle remoto ainda.** A autorização MediaProjection é exibida pelo próprio Android e pode ser cancelada pelo usuário. O serviço exibe notificação enquanto ativo.
-
-## Como obter o APK
-
-Após o workflow `Build Raky Remote Android APK` terminar com sucesso:
-1. Abra a aba **Actions** do repositório.
-2. Abra a execução mais recente do workflow Android.
-3. Baixe o artefato `raky-remote-debug-apk`.
-
-O arquivo é um APK de depuração, não uma versão assinada para distribuição pública.
+- A compilação automática precisa terminar com sucesso e a conexão deve ser testada em aparelho real.
+- O STUN pode não atravessar algumas redes; redes restritas podem exigir servidor TURN.
+- O Android pode interromper captura quando o usuário revoga a permissão, fecha o serviço ou o sistema encerra o processo.
+- Não use para controlar aparelhos sem consentimento. A captura só começa após autorização do Android e aceite da solicitação.

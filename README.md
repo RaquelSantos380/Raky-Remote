@@ -1,42 +1,59 @@
 # Raky Remote
 
-Painel web para controlar **um dispositivo Android próprio**, com autorização explícita no aparelho.
+Painel web privado para controlar **um dispositivo Android próprio**, mediante login e permissões explícitas no aparelho.
 
-## Estado atual
+## O que já está implementado
 
-Esta primeira entrega é somente a interface web (protótipo). Os botões ficam desabilitados até existir um servidor WSS e um app Android pareado. **Ainda não transmite vídeo nem controla o aparelho.**
+- Login e cadastro com e-mail e senha via Supabase Auth.
+- Confirmação de e-mail e solicitação de recuperação de senha.
+- Área privada para cadastrar e revogar dispositivos.
+- Banco de dados com RLS para separar dispositivos e sessões por usuário.
+- Canal Supabase Realtime privado, com políticas de acesso baseadas no usuário autenticado.
+- Painel web preparado para sinalização WebRTC, receber vídeo e enviar eventos de toque/rolagem por DataChannel.
 
-## Objetivo
+## O que ainda não está pronto
 
-- Visualização da tela Android em tempo real.
-- Captura de tela sob comando.
-- Rolagem e navegação autorizadas.
-- Automação de toques com iniciar/parar e parâmetros.
-- Acesso por computador ou outro celular.
+- Aplicativo Android nativo (APK).
+- Login do app Android e pareamento do dispositivo.
+- Captura de tela via MediaProjection.
+- Serviço de acessibilidade para gestos e navegação.
+- Conexão WebRTC ponta a ponta validada em aparelho real; redes restritas podem exigir TURN.
+- Fluxo de redefinição de senha concluído na interface.
 
-## Arquitetura planejada
+**Importante:** a interface não controla o Android sozinha. O app Android ainda precisa ser desenvolvido, compilado, instalado e testado com as permissões concedidas pelo próprio usuário.
 
-1. **Android (Kotlin):** MediaProjection para captura de tela, com consentimento do sistema; AccessibilityService para gestos/toques permitidos pelo Android.
-2. **Sinalização e comandos:** servidor WebSocket seguro (WSS), autenticação por token de pareamento temporário e autorização por dispositivo.
-3. **Vídeo:** WebRTC para transmitir a tela com baixa latência.
-4. **Web:** este painel, acessível em navegadores modernos.
+## Arquitetura
+
+1. **Web:** GitHub Pages, HTTPS, Supabase Auth e supabase-js.
+2. **Sinalização:** canal Supabase Realtime privado por conta autenticada.
+3. **Vídeo e dados:** WebRTC; o vídeo não deve ser enviado como imagens base64 pelo canal de sinalização.
+4. **Android:** MediaProjection para captura com consentimento do sistema e AccessibilityService para ações de acessibilidade permitidas.
 
 ## Segurança
 
-- Pareamento iniciado e confirmado no próprio Android.
-- Token temporário, revogável e nunca embutido no código público.
-- HTTPS/WSS; nunca expor um servidor sem autenticação.
-- Indicador visível de captura/controle e botão de desconexão no Android.
+- Nenhuma chave service_role no navegador.
+- A chave pública Supabase é destinada ao cliente e depende das políticas RLS para proteção dos dados.
+- Tabelas remote_devices e remote_sessions protegidas por RLS.
+- Canal privado limitado a mensagens do tópico vinculado ao ID do usuário autenticado.
+- O app deverá exibir uma notificação persistente durante captura/controle e oferecer desconexão imediata.
 - Não usar para monitorar ou controlar aparelhos sem consentimento.
-- Jogos e aplicativos podem bloquear automação; respeite regras e proteções de cada serviço.
+- Jogos e aplicativos podem bloquear automação; não contornar proteções ou regras de terceiros.
 
-## Hospedagem
+## Configuração necessária no Supabase
 
-O painel estático pode ser publicado gratuitamente no GitHub Pages. A transmissão e o controle exigem um serviço de sinalização/relay; planos gratuitos têm limites e podem mudar. O GitHub Pages sozinho não executa o servidor nem o app Android.
+No painel do projeto, em **Authentication → URL Configuration**:
+- Site URL: https://raquelsantos380.github.io/Raky-Remote/
+- Redirect URL permitida: https://raquelsantos380.github.io/Raky-Remote/**
+
+Mantenha confirmação de e-mail ativada. O link de confirmação e recuperação precisa retornar ao domínio publicado.
+
+## Hospedagem e limites
+
+GitHub Pages hospeda somente os arquivos estáticos. Supabase Realtime transporta a sinalização; WebRTC transmite o vídeo diretamente entre os pares quando a rede permite. Redes com NAT/firewall restritivo podem precisar de um serviço TURN dedicado. O funcionamento contínuo e a compatibilidade com todo app/jogo não podem ser garantidos antes dos testes.
 
 ## Próximas etapas
 
-- Criar o projeto Android nativo.
-- Implementar pareamento seguro e canal de comandos.
-- Implementar captura com MediaProjection e WebRTC.
-- Testar primeiro em aparelho próprio, com confirmação visível de permissões.
+- Configurar a URL de retorno do Supabase.
+- Criar o app Android nativo e seu fluxo de login.
+- Integrar MediaProjection, AccessibilityService e WebRTC.
+- Gerar APK por GitHub Actions e testar em Android real.

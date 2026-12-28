@@ -29,11 +29,16 @@ class RemoteAccessibilityService : AccessibilityService() {
                 "touch" -> {
                     val x = json.optDouble("x", 0.5).toFloat().coerceIn(0f, 1f)
                     val y = json.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f)
-                    if (json.optString("action") == "down") touchStart = Pair(x, y)
-                    else if (json.optString("action") == "up") {
-                        val start = touchStart ?: Pair(x, y)
-                        touchStart = null
-                        service.swipe(start.first, start.second, x, y, 180L)
+                    when (json.optString("action")) {
+                        "down" -> touchStart = Pair(x, y)
+                        "cancel" -> touchStart = null
+                        "up" -> {
+                            val start = touchStart ?: Pair(x, y)
+                            touchStart = null
+                            val distance = kotlin.math.hypot(x - start.first, y - start.second)
+                            val duration = if (distance < 0.012f) 75L else (180L + distance * 220L).toLong().coerceIn(180L, 420L)
+                            service.swipe(start.first, start.second, x, y, duration)
+                        }
                     }
                 }
             }

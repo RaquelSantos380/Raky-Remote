@@ -31,7 +31,7 @@ class SecureTokenStore(context:Context) {
  fun clear(){prefs.edit().remove("refresh_token").apply()}
 }
 data class RemoteAuth(val accessToken:String,val refreshToken:String,val email:String)
-data class PendingRemoteDevice(val id:String,val name:String)
+data class PendingRemoteDevice(val id:String,val name:String,val status:String)
 object SupabaseRemote {
  private fun req(path:String,method:String,token:String?=null,body:JSONObject?=null,prefer:String?=null):String{
   val c=URL(PROJECT_URL+path).openConnection() as HttpURLConnection
@@ -45,7 +45,7 @@ object SupabaseRemote {
  }
  fun signIn(email:String,password:String):RemoteAuth{val j=JSONObject(req("/auth/v1/token?grant_type=password","POST",body=JSONObject().put("email",email).put("password",password)));return RemoteAuth(j.getString("access_token"),j.getString("refresh_token"),j.getJSONObject("user").optString("email",email))}
  fun refresh(refresh:String):RemoteAuth{val j=JSONObject(req("/auth/v1/token?grant_type=refresh_token","POST",body=JSONObject().put("refresh_token",refresh)));return RemoteAuth(j.getString("access_token"),j.getString("refresh_token"),j.getJSONObject("user").optString("email",""))}
- fun pending(token:String):List<PendingRemoteDevice>{val a=JSONArray(req("/rest/v1/remote_devices?select=id,device_name&status=eq.pending&order=created_at.desc","GET",token));return (0 until a.length()).map{val j=a.getJSONObject(it);PendingRemoteDevice(j.getString("id"),j.getString("device_name"))}}
+ fun devices(token:String):List<PendingRemoteDevice>{val a=JSONArray(req("/rest/v1/remote_devices?select=id,device_name,status&order=created_at.desc","GET",token));return (0 until a.length()).map{val j=a.getJSONObject(it);PendingRemoteDevice(j.getString("id"),j.getString("device_name"),j.optString("status","unknown"))}}
  fun pair(token:String,id:String){val out=req("/rest/v1/remote_devices?id=eq.$id&status=eq.pending","PATCH",token,JSONObject().put("status","paired").put("last_seen_at",java.time.Instant.now().toString()),"return=representation");if(JSONArray(out).length()==0)throw IllegalStateException("Dispositivo não está mais pendente. Atualize a lista.")}
  fun logout(token:String){req("/auth/v1/logout?scope=local","POST",token,JSONObject())}
 }

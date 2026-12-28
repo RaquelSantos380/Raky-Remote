@@ -13,10 +13,14 @@ import android.os.IBinder
 import android.view.WindowManager
 import org.json.JSONObject
 import org.webrtc.*
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class ScreenCaptureService : Service() {
     private var permissionData: Intent? = null
     private var accessToken: String? = null
+    private var refreshToken: String? = null
+    private val tokenRefresher = Executors.newSingleThreadScheduledExecutor()
     private var signaling: SupabaseRealtimeListener? = null
     private var peer: PeerConnection? = null
     private var factory: PeerConnectionFactory? = null
@@ -41,10 +45,12 @@ class ScreenCaptureService : Service() {
                     @Suppress("DEPRECATION") intent.getParcelableExtra("resultData")
                 }
                 accessToken = intent.getStringExtra("accessToken")
+                refreshToken = intent.getStringExtra("refreshToken")
                 createNotificationChannel()
                 startForeground(NOTIFICATION_ID, buildNotification("Aguardando solicitação de conexão no site."))
                 if (permissionData == null || accessToken.isNullOrBlank()) { stopSelf(); return START_NOT_STICKY }
                 startSignaling()
+                scheduleTokenRefresh()
             }
         }
         return START_STICKY
@@ -67,6 +73,23 @@ class ScreenCaptureService : Service() {
             }
         }, onStatus = { updateNotification(it) })
         signaling?.start(accessToken!!)
+    }
+
+
+    private fun scheduleTokenRefresh() {
+        tokenRefresher.scheduleWithFixedDelay({
+            val currentRefresh = refreshToken ?: return@scheduleWithFixedDelay
+            try {
+                val auth = SupabaseRemote.refresh(currentRefresh)
+                refreshToken = auth.refreshToken
+                accessToken = auth.accessToken
+                SecureTokenStore(this).save(auth.refreshToken)
+                signaling?.start(auth.accessToken)
+                updateNotification("Sessão renovada. Aguardando conexão segura.")
+            } catch (e: Exception) {
+                updateNotification("Não foi possível renovar a sessão. Abra o app e entre novamente.")
+            }
+        }, 45, 45, TimeUnit.MINUTES)
     }
 
     private fun acceptOffer(signal: JSONObject) {
@@ -220,7 +243,7 @@ class ScreenCaptureService : Service() {
             .notify(NOTIFICATION_ID, buildNotification(message))
     }
     override fun onDestroy() {
-        stopCall(); signaling?.shutdown(); signaling = null; permissionData = null
+        stopCall(); signaling?.shutdown(); signaling = null; permissionData = null; tokenRefresher.shutdownNow()
         super.onDestroy()
     }
     override fun onBind(intent: Intent?): IBinder? = null

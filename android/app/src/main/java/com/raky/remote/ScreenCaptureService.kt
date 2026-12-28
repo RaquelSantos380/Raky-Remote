@@ -114,13 +114,13 @@ class ScreenCaptureService : Service() {
             })
             surfaceHelper = SurfaceTextureHelper.create("RakyScreenCapture", egl!!.eglBaseContext)
             videoSource = factory!!.createVideoSource(true)
-            capturer!!.initialize(surfaceHelper, applicationContext, videoSource!!.capturerObserver)
+            capturer!!.initialize(surfaceHelper!!, applicationContext, videoSource!!.capturerObserver)
             val metrics = DisplayMetrics()
             @Suppress("DEPRECATION")
             (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
             capturer!!.startCapture(metrics.widthPixels.coerceAtLeast(360), metrics.heightPixels.coerceAtLeast(640), 15)
-            videoTrack = factory!!.createVideoTrack("raky-screen", videoSource)
-            peer!!.addTrack(videoTrack, listOf("raky-screen-stream"))
+            videoTrack = factory!!.createVideoTrack("raky-screen", videoSource!!)
+            peer!!.addTrack(videoTrack!!, listOf("raky-screen-stream"))
 
             val remoteSdp = SessionDescription(SessionDescription.Type.OFFER, description.getString("sdp"))
             peer!!.setRemoteDescription(object : SdpObserver {

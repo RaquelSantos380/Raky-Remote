@@ -8,11 +8,15 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 
 class SupabaseRealtimeListener(
     private val onSignal: (JSONObject) -> Unit,
     private val onStatus: (String) -> Unit
 ) {
+    private val heartbeatExecutor = Executors.newSingleThreadScheduledExecutor()
+    @Volatile private var heartbeatTask: ScheduledFuture<*>? = null
     private val client = OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS)
         .connectTimeout(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
     @Volatile private var socket: WebSocket? = null
@@ -47,6 +51,14 @@ class SupabaseRealtimeListener(
                         .put("access_token", accessToken))
                     .put("ref", nextRef()).put("join_ref", joinRef)
                 webSocket.send(join.toString())
+                heartbeatTask?.cancel(false)
+                heartbeatTask = heartbeatExecutor.scheduleAtFixedRate({
+                    if (!closed && joined) {
+                        val beat = JSONObject().put("topic", "phoenix").put("event", "heartbeat")
+                            .put("payload", JSONObject()).put("ref", nextRef())
+                        socket?.send(beat.toString())
+                    }
+                }, 20, 20, TimeUnit.SECONDS)
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 try {
@@ -82,6 +94,6 @@ class SupabaseRealtimeListener(
             .put("ref", nextRef()).put("join_ref", joinRef)
         return ws.send(msg.toString())
     }
-    fun stop() { closed = true; joined = false; socket?.close(1000, "app stopped"); socket = null }
-    fun shutdown() { stop(); client.dispatcher.executorService.shutdown(); client.connectionPool.evictAll() }
+    fun stop() { closed = true; joined = false; heartbeatTask?.cancel(false); heartbeatTask = null; socket?.close(1000, "app stopped"); socket = null }
+    fun shutdown() { stop(); heartbeatExecutor.shutdownNow(); client.dispatcher.executorService.shutdown(); client.connectionPool.evictAll() }
 }

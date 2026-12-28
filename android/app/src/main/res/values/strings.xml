@@ -1,1 +1,4 @@
-<resources><string name="app_name">Raky Remote</string><string name="accessibility_description">Permite executar gestos remotos somente após ativação manual pelo proprietário do aparelho.</string></resources>
+<resources>
+    <string name="app_name">Raky Remote</string>
+    <string name="accessibility_description">Permite gestos remotos somente após pareamento e autorização explícita.</string>
+</resources>

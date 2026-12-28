@@ -13,14 +13,14 @@ Painel web privado para controlar **um dispositivo Android próprio**, mediante 
 
 ## O que ainda não está pronto
 
-- Aplicativo Android nativo (APK).
+- Estrutura inicial do aplicativo Android em Kotlin e workflow para gerar APK de depuração (ainda sem controle remoto funcional).
 - Login do app Android e pareamento do dispositivo.
-- Captura de tela via MediaProjection.
-- Serviço de acessibilidade para gestos e navegação.
+- Pedido de autorização MediaProjection e serviço em primeiro plano (captura ainda não codifica/transmite vídeo).
+- Serviço de acessibilidade declarado (ainda não recebe nem executa comandos remotos).
 - Conexão WebRTC ponta a ponta validada em aparelho real; redes restritas podem exigir TURN.
 - Fluxo de redefinição de senha concluído na interface.
 
-**Importante:** a interface não controla o Android sozinha. O app Android ainda precisa ser desenvolvido, compilado, instalado e testado com as permissões concedidas pelo próprio usuário.
+**Importante:** a interface não controla o Android sozinha. O app Android agora tem uma base inicial e build automatizado, mas ainda não transmite vídeo nem recebe comandos. A conexão WebRTC ponta a ponta precisa ser implementada e testada.
 
 ## Arquitetura
 
@@ -54,6 +54,6 @@ GitHub Pages hospeda somente os arquivos estáticos. Supabase Realtime transport
 ## Próximas etapas
 
 - Configurar a URL de retorno do Supabase.
-- Criar o app Android nativo e seu fluxo de login.
-- Integrar MediaProjection, AccessibilityService e WebRTC.
+- Implementar login/pareamento seguro no app Android.
+- Integrar captura de frames, AccessibilityService e WebRTC ponta a ponta.
 - Gerar APK por GitHub Actions e testar em Android real.

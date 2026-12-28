@@ -11,16 +11,11 @@ Painel web privado para controlar **um dispositivo Android próprio**, mediante 
 - Canal Supabase Realtime privado, com políticas de acesso baseadas no usuário autenticado.
 - Painel web preparado para sinalização WebRTC, receber vídeo e enviar eventos de toque/rolagem por DataChannel.
 
-## O que ainda não está pronto
+## Estado atual
 
-- Estrutura inicial do aplicativo Android em Kotlin e workflow para gerar APK de depuração (ainda sem controle remoto funcional).
-- Login do app Android e pareamento do dispositivo.
-- Pedido de autorização MediaProjection e serviço em primeiro plano (captura ainda não codifica/transmite vídeo).
-- Serviço de acessibilidade declarado (ainda não recebe nem executa comandos remotos).
-- Conexão WebRTC ponta a ponta validada em aparelho real; redes restritas podem exigir TURN.
-- Fluxo de redefinição de senha concluído na interface.
-
-**Importante:** a interface não controla o Android sozinha. O app Android agora tem uma base inicial e build automatizado, mas ainda não transmite vídeo nem recebe comandos. A conexão WebRTC ponta a ponta precisa ser implementada e testada.
+- Painel web com login, gerenciamento de dispositivos e sinalização privada.
+- Aplicativo Android com login/pareamento, autorização MediaProjection, captura WebRTC e comandos via AccessibilityService.
+- A compilação e o teste ponta a ponta em aparelho físico são obrigatórios antes de considerar o controle remoto pronto.
 
 ## Arquitetura
 
@@ -51,9 +46,8 @@ Mantenha confirmação de e-mail ativada. O link de confirmação e recuperaçã
 
 GitHub Pages hospeda somente os arquivos estáticos. Supabase Realtime transporta a sinalização; WebRTC transmite o vídeo diretamente entre os pares quando a rede permite. Redes com NAT/firewall restritivo podem precisar de um serviço TURN dedicado. O funcionamento contínuo e a compatibilidade com todo app/jogo não podem ser garantidos antes dos testes.
 
-## Próximas etapas
+## Validação pendente
 
-- Configurar a URL de retorno do Supabase.
-- Implementar login/pareamento seguro no app Android.
-- Integrar captura de frames, AccessibilityService e WebRTC ponta a ponta.
-- Gerar APK por GitHub Actions e testar em Android real.
+- Confirmar que o workflow Android compila o APK.
+- Instalar o APK atualizado, autorizar captura e acessibilidade e testar a chamada com o painel.
+- Configurar TURN se a rede não permitir conexão direta.

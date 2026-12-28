@@ -1,28 +1,37 @@
 <!doctype html>
 <html lang="pt-BR">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#10251d"><title>Raky Remote</title>
-  <link rel="stylesheet" href="styles.css">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#10251d"><meta name="description" content="Painel seguro para controlar seu próprio Android.">
+<title>Raky Remote</title><link rel="stylesheet" href="styles.css">
 </head>
-<body>
-  <main class="shell">
-    <header class="top"><div class="brand"><span class="logo">R</span><div><h1>Raky Remote</h1><p>Central de controle Android</p></div></div><span id="status" class="status offline">● Desconectado</span></header>
-    <section class="intro"><p class="eyebrow">CONTROLE REMOTO</p><h2>Seu dispositivo, sob seu comando.</h2><p>Conecte seu próprio Android para visualizar a tela e enviar comandos autorizados.</p></section>
-    <section class="panel">
-      <div class="section-head"><div><h3>Tela do dispositivo</h3><p id="device-label">Aguardando conexão do Android</p></div><span class="live">● AO VIVO</span></div>
-      <div class="screen"><video id="screen" autoplay playsinline muted></video><div id="placeholder" class="placeholder"><div class="phone">▯</div><strong>Nenhuma tela recebida</strong><span>O vídeo aparecerá aqui quando o app Android estiver conectado.</span></div></div>
-      <div class="actions"><button data-command="screenshot" class="primary">▣ Tirar print</button><button data-command="scroll_down">↓ Rolar para baixo</button><button data-command="scroll_up">↑ Rolar para cima</button><button data-command="back">↶ Voltar</button></div>
-    </section>
-    <section class="panel">
-      <div class="section-head"><div><h3>Automação de toques</h3><p>Comandos executados no aparelho após autorização.</p></div></div>
-      <div class="grid"><label>Intervalo (ms)<input id="interval" type="number" min="100" max="10000" value="500"></label><label>Repetições<input id="repeats" type="number" min="1" max="10000" value="10"></label></div>
-      <div class="actions"><button data-command="autoclick_start" class="primary">▶ Iniciar</button><button data-command="autoclick_stop" class="danger">■ Parar</button></div>
-      <p class="hint">Os pontos de toque e a permissão de acessibilidade serão configurados no Android. O painel não tenta contornar proteções de jogos ou do sistema.</p>
-    </section>
-    <details class="panel"><summary>Configuração de conexão</summary><label>Endereço seguro do servidor (WSS)<input id="server" type="url" placeholder="wss://seu-servidor.example"></label><label>Token temporário do dispositivo<input id="token" type="password" autocomplete="off" placeholder="Cole o token de pareamento"></label><div class="actions"><button id="connect" class="primary">Conectar</button><button id="disconnect">Desconectar</button></div><p class="hint">Use somente um servidor seu com WSS e pareamento autenticado. Não coloque senhas permanentes no site.</p></details>
-    <section class="panel"><h3>Últimos prints</h3><p id="prints-empty" class="hint">Os prints aparecerão aqui depois que o Android enviar uma captura.</p><div id="prints" class="prints"></div></section>
-    <footer>Raky Remote · Projeto pessoal · Controle visível e autorizado</footer>
-    <div id="notice" role="status" aria-live="polite"></div>
-  </main><script src="app.js"></script>
-</body></html>
+<body><main class="shell">
+<header class="top"><div class="brand"><span class="logo">R</span><div><h1>Raky Remote</h1><p>Central de controle Android</p></div></div><span id="auth-status" class="status offline">● Não conectado</span></header>
+<section class="intro"><p class="eyebrow">CONTROLE REMOTO SEGURO</p><h2>Seu dispositivo, sob seu comando.</h2><p>Entre na sua conta para gerenciar seus dispositivos autorizados. O acesso é protegido por e-mail, senha e permissões individuais.</p></section>
+<section id="auth-panel" class="panel auth-panel">
+<div class="section-head"><div><h3 id="auth-title">Entrar na sua conta</h3><p id="auth-subtitle">Use seu e-mail e sua senha.</p></div></div>
+<form id="auth-form">
+<label>E-mail<input id="email" type="email" autocomplete="email" required placeholder="seuemail@exemplo.com"></label>
+<label>Senha<input id="password" type="password" autocomplete="current-password" minlength="8" required placeholder="Mínimo de 8 caracteres"></label>
+<button id="auth-submit" class="primary" type="submit">Entrar</button>
+</form>
+<div class="auth-links"><button id="mode-toggle" type="button" class="link-button">Criar uma conta</button><button id="forgot" type="button" class="link-button">Esqueci minha senha</button></div>
+<p id="auth-message" class="hint" role="status" aria-live="polite"></p>
+</section>
+<section id="dashboard" hidden>
+<section class="panel">
+<div class="section-head"><div><h3>Sua conta</h3><p id="user-email"></p></div><button id="logout" type="button">Sair</button></div>
+<h3>Meus dispositivos</h3><p class="hint">Cadastre um nome para identificar o Android que será pareado. O cadastro não ativa o controle remoto sozinho.</p>
+<form id="device-form" class="device-form"><label>Nome do aparelho<input id="device-name" maxlength="80" required value="Meu Android" placeholder="Ex.: Meu celular"></label><button class="primary" type="submit">Adicionar dispositivo</button></form>
+<div id="device-list" class="device-list"><p class="hint">Carregando dispositivos...</p></div>
+</section>
+<section class="panel">
+<div class="section-head"><div><h3>Tela do dispositivo</h3><p id="device-label">O aplicativo Android ainda não foi conectado.</p></div><span class="live">● PRIVADO</span></div>
+<div class="screen"><video id="screen" autoplay playsinline muted></video><div id="placeholder" class="placeholder"><div class="phone">▯</div><strong>Nenhuma tela recebida</strong><span>A transmissão será liberada quando o app Android e o servidor seguro estiverem prontos.</span></div></div>
+<p class="hint">Ainda não há transmissão ou comandos ativos. O Android exigirá sua autorização explícita para compartilhar a tela e permitir ações de acessibilidade.</p>
+</section>
+<section class="panel"><h3>Histórico de sessões</h3><p class="hint">As sessões aparecerão aqui quando o serviço de conexão for implementado.</p></section>
+</section>
+<footer>Raky Remote · Controle visível, privado e autorizado</footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</main><script type="module" src="app.js"></script></body></html>

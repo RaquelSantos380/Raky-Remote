@@ -25,3 +25,5 @@ jobs:
         with:
           name: raky-remote-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+
+# Rebuild after adding Android account pairing.

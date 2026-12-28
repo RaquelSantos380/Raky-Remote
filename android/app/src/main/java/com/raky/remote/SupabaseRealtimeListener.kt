@@ -9,23 +9,18 @@ import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-/**
- * Listens on the same private, user-scoped Realtime topic used by the website.
- * It only reports incoming connection offers; it does not claim to accept/negotiate
- * a WebRTC call until the Android peer implementation is installed.
- */
 class SupabaseRealtimeListener(
-    private val onOffer: (JSONObject) -> Unit,
+    private val onSignal: (JSONObject) -> Unit,
     private val onStatus: (String) -> Unit
 ) {
-    private val client = OkHttpClient.Builder()
-        .pingInterval(25, TimeUnit.SECONDS)
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.MILLISECONDS)
-        .build()
+    private val client = OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS)
+        .connectTimeout(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
     @Volatile private var socket: WebSocket? = null
     @Volatile private var closed = false
+    @Volatile private var joined = false
     private var ref = 1
+    private val joinRef = "1"
+    private var topic = ""
 
     fun start(accessToken: String) {
         stop()
@@ -38,65 +33,55 @@ class SupabaseRealtimeListener(
             onStatus("Não foi possível identificar a conta para ouvir conexões.")
             return
         }
+        topic = "realtime:raky-remote:" + uid
         val url = "wss://wgtckgkblzkafifdyqng.supabase.co/realtime/v1/websocket?apikey=sb_publishable_fmR6JrUZI-nZgmqx5v_Niw_5zXqYRRs&vsn=1.0.0"
-        val request = Request.Builder().url(url).build()
         onStatus("Conectando ao canal privado...")
-        socket = client.newWebSocket(request, object : WebSocketListener() {
+        socket = client.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                val join = JSONObject()
-                    .put("topic", "realtime:raky-remote:$uid")
-                    .put("event", "phx_join")
+                val join = JSONObject().put("topic", topic).put("event", "phx_join")
                     .put("payload", JSONObject()
-                        .put("config", JSONObject()
-                            .put("private", true)
+                        .put("config", JSONObject().put("private", true)
                             .put("broadcast", JSONObject().put("ack", false).put("self", false))
                             .put("presence", JSONObject().put("key", ""))
                             .put("postgres_changes", org.json.JSONArray()))
                         .put("access_token", accessToken))
-                    .put("ref", (ref++).toString())
+                    .put("ref", nextRef()).put("join_ref", joinRef)
                 webSocket.send(join.toString())
             }
-
             override fun onMessage(webSocket: WebSocket, text: String) {
                 try {
                     val msg = JSONObject(text)
                     when (msg.optString("event")) {
                         "phx_reply" -> {
                             val status = msg.optJSONObject("payload")?.optString("status")
-                            if (status == "ok") onStatus("Conectado. Aguardando solicitação do site.")
+                            if (status == "ok") { joined = true; onStatus("Conectado. Aguardando solicitação do site.") }
                             else if (status == "error") onStatus("Canal privado recusou a conexão: " + (msg.optJSONObject("payload")?.optJSONObject("response")?.toString() ?: "erro de autorização"))
                         }
                         "broadcast" -> {
                             val p = msg.optJSONObject("payload") ?: return
-                            val event = p.optString("event")
-                            val body = p.optJSONObject("payload") ?: JSONObject()
-                            if (event == "signal" && body.optString("from") == "web" && body.optString("type") == "offer") {
-                                onOffer(body)
-                            }
+                            val body = p.optJSONObject("payload") ?: return
+                            if (p.optString("event") == "signal" && body.optString("from") == "web") onSignal(body)
                         }
                     }
-                } catch (_: Exception) { }
+                } catch (e: Exception) { onStatus("Falha ao ler sinalização: " + (e.message ?: "mensagem inválida")) }
             }
-
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (!closed) onStatus("Sinalização desconectada: " + (t.message ?: "erro de rede"))
             }
-
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (!closed) onStatus("Canal encerrado: $reason")
+                if (!closed) onStatus("Canal encerrado: " + reason)
             }
         })
     }
-
-    fun stop() {
-        closed = true
-        socket?.close(1000, "app stopped")
-        socket = null
+    @Synchronized private fun nextRef(): String = (ref++).toString()
+    fun sendSignal(body: JSONObject): Boolean {
+        val ws = socket ?: return false
+        if (!joined) return false
+        val payload = JSONObject().put("event", "signal").put("type", "broadcast").put("payload", body)
+        val msg = JSONObject().put("topic", topic).put("event", "broadcast").put("payload", payload)
+            .put("ref", nextRef()).put("join_ref", joinRef)
+        return ws.send(msg.toString())
     }
-
-    fun shutdown() {
-        stop()
-        client.dispatcher.executorService.shutdown()
-        client.connectionPool.evictAll()
-    }
+    fun stop() { closed = true; joined = false; socket?.close(1000, "app stopped"); socket = null }
+    fun shutdown() { stop(); client.dispatcher.executorService.shutdown(); client.connectionPool.evictAll() }
 }

@@ -6,14 +6,13 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
-import android.graphics.DisplayMetrics
+import android.util.DisplayMetrics
 import android.media.projection.MediaProjection
 import android.os.Build
 import android.os.IBinder
 import android.view.WindowManager
 import org.json.JSONObject
 import org.webrtc.*
-import java.nio.ByteBuffer
 
 class ScreenCaptureService : Service() {
     private var permissionData: Intent? = null
@@ -74,7 +73,9 @@ class ScreenCaptureService : Service() {
         val data = permissionData
         if (data == null) { updateNotification("Autorize a captura de tela no aplicativo antes de conectar."); return }
         try {
+            val candidatesAlreadyReceived = synchronized(pendingCandidates) { pendingCandidates.toList() }
             stopCall()
+            synchronized(pendingCandidates) { pendingCandidates.addAll(candidatesAlreadyReceived) }
             val description = signal.getJSONObject("description")
             val iceServers = listOf(
                 PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),

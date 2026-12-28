@@ -37,8 +37,8 @@ object SupabaseRemote {
   val c=URL(PROJECT_URL+path).openConnection() as HttpURLConnection
   c.requestMethod=method;c.connectTimeout=15000;c.readTimeout=15000;c.setRequestProperty("apikey",PUBLISHABLE_KEY);c.setRequestProperty("Accept","application/json")
   if(token!=null)c.setRequestProperty("Authorization","Bearer $token")
-  if(body!=null){c.doOutput=true;c.setRequestProperty("Content-Type","application/json");c.outputStream.use{it.write(body.toString().toByteArray())}}
   if(prefer!=null)c.setRequestProperty("Prefer",prefer)
+  if(body!=null){c.setRequestProperty("Content-Type","application/json");c.doOutput=true;c.outputStream.use{it.write(body.toString().toByteArray())}}
   val code=c.responseCode;val stream=if(code in 200..299)c.inputStream else c.errorStream;val out=stream?.bufferedReader()?.use{it.readText()}?: "";c.disconnect()
   if(code !in 200..299)throw IllegalStateException("Supabase ($code): "+try{JSONObject(out).optString("message",JSONObject(out).optString("msg",out))}catch(_:Exception){out})
   return out

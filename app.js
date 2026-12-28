@@ -1,88 +1,25 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.121.0';
-const supabase = createClient('https://wgtckgkblzkafifdyqng.supabase.co', 'sb_publishable_fmR6JrUZI-nZgmqx5v_Niw_5zXqYRRs', { auth: { autoRefreshToken: true, persistSession: true, detectSessionInUrl: true } });
+const supabase = createClient('https://wgtckgkblzkafifdyqng.supabase.co', 'sb_publishable_fmR6JrUZI-nZgmqx5v_Niw_5zXqYRRs', { auth: { autoRefreshToken:true, persistSession:true, detectSessionInUrl:true } });
 const $ = id => document.getElementById(id);
-const authPanel = $('auth-panel'), dashboard = $('dashboard'), authMessage = $('auth-message');
-let mode = 'login';
-function message(text, error = false) { authMessage.textContent = text; authMessage.classList.toggle('error', error); }
-function setMode(next) {
-  mode = next;
-  $('auth-title').textContent = mode === 'signup' ? 'Criar sua conta' : 'Entrar na sua conta';
-  $('auth-subtitle').textContent = mode === 'signup' ? 'Confirme seu e-mail para ativar o acesso.' : 'Use seu e-mail e sua senha.';
-  $('auth-submit').textContent = mode === 'signup' ? 'Criar conta' : 'Entrar';
-  $('password').autocomplete = mode === 'signup' ? 'new-password' : 'current-password';
-  $('mode-toggle').textContent = mode === 'signup' ? 'Já tenho uma conta' : 'Criar uma conta';
-  $('forgot').hidden = mode === 'signup'; message('');
-}
-$('mode-toggle').addEventListener('click', () => setMode(mode === 'login' ? 'signup' : 'login'));
-$('auth-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  const email = $('email').value.trim(), password = $('password').value;
-  $('auth-submit').disabled = true;
-  try {
-    if (mode === 'signup') {
-      const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } });
-      if (error) throw error;
-      message(data.session ? 'Conta criada e acesso liberado.' : 'Conta criada! Abra o link enviado ao seu e-mail para confirmar o cadastro.');
-    } else {
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) throw error;
-      message('Login realizado.');
-    }
-  } catch (error) { message(error.message || 'Não foi possível concluir. Confira os dados.', true); }
-  finally { $('auth-submit').disabled = false; }
-});
-$('forgot').addEventListener('click', async () => {
-  const email = $('email').value.trim();
-  if (!email) return message('Digite seu e-mail acima para receber o link de recuperação.', true);
-  $('forgot').disabled = true;
-  try {
-    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
-    if (error) throw error;
-    message('Se o e-mail estiver cadastrado, você receberá um link para redefinir a senha.');
-  } catch (error) { message(error.message || 'Não foi possível enviar o link.', true); }
-  finally { $('forgot').disabled = false; }
-});
-$('logout').addEventListener('click', async () => { const { error } = await supabase.auth.signOut(); if (error) message(error.message, true); });
-async function loadDevices(user) {
-  const list = $('device-list'); list.textContent = 'Carregando dispositivos...';
-  const { data, error } = await supabase.from('remote_devices').select('id,device_name,status,created_at,last_seen_at').eq('user_id', user.id).order('created_at', { ascending: false });
-  if (error) { list.textContent = 'Não foi possível carregar os dispositivos: ' + error.message; return; }
-  list.replaceChildren();
-  if (!data.length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'Nenhum dispositivo cadastrado ainda.'; list.append(p); return; }
-  for (const device of data) {
-    const item = document.createElement('article'); item.className = 'device-item';
-    const info = document.createElement('div'), name = document.createElement('strong'), status = document.createElement('span');
-    name.textContent = device.device_name; status.className = 'hint';
-    status.textContent = 'Status: ' + ({ pending:'Aguardando pareamento', paired:'Pareado', offline:'Offline', revoked:'Acesso revogado' }[device.status] || device.status);
-    info.append(name, status); item.append(info);
-    if (device.status !== 'revoked') {
-      const revoke = document.createElement('button'); revoke.type = 'button'; revoke.className = 'danger'; revoke.textContent = 'Revogar';
-      revoke.addEventListener('click', async () => {
-        revoke.disabled = true;
-        const { error: e } = await supabase.from('remote_devices').update({ status:'revoked', updated_at:new Date().toISOString() }).eq('id', device.id).eq('user_id', user.id);
-        if (e) { message('Não foi possível revogar: ' + e.message, true); revoke.disabled = false; } else await loadDevices(user);
-      });
-      item.append(revoke);
-    }
-    list.append(item);
-  }
-}
-$('device-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  const { data: { user } } = await supabase.auth.getUser(); if (!user) return;
-  const button = $('device-form').querySelector('button'); button.disabled = true;
-  const { error } = await supabase.from('remote_devices').insert({ user_id:user.id, device_name:$('device-name').value.trim() });
-  if (error) message('Não foi possível adicionar: ' + error.message, true);
-  else { $('device-name').value = 'Meu Android'; await loadDevices(user); }
-  button.disabled = false;
-});
-async function renderSession(session) {
-  const signedIn = !!session?.user;
-  authPanel.hidden = signedIn; dashboard.hidden = !signedIn;
-  $('auth-status').textContent = signedIn ? '● Conta conectada' : '● Não conectado';
-  $('auth-status').className = 'status ' + (signedIn ? 'online' : 'offline');
-  if (signedIn) { $('user-email').textContent = session.user.email || 'Conta autenticada'; await loadDevices(session.user); }
-}
-supabase.auth.onAuthStateChange((_event, session) => { queueMicrotask(() => renderSession(session)); });
-const { data: { session } } = await supabase.auth.getSession();
-await renderSession(session);
+const authPanel=$('auth-panel'), dashboard=$('dashboard'), authMessage=$('auth-message');
+let mode='login', channel=null, peer=null, dataChannel=null, activeUser=null, queuedCandidates=[];
+function message(text,error=false){authMessage.textContent=text;authMessage.classList.toggle('error',error);}
+function notice(text){$('remote-status').textContent=text;}
+function setMode(next){mode=next;$('auth-title').textContent=mode==='signup'?'Criar sua conta':'Entrar na sua conta';$('auth-subtitle').textContent=mode==='signup'?'Confirme seu e-mail para ativar o acesso.':'Use seu e-mail e sua senha.';$('auth-submit').textContent=mode==='signup'?'Criar conta':'Entrar';$('password').autocomplete=mode==='signup'?'new-password':'current-password';$('mode-toggle').textContent=mode==='signup'?'Já tenho uma conta':'Criar uma conta';$('forgot').hidden=mode==='signup';message('');}
+$('mode-toggle').addEventListener('click',()=>setMode(mode==='login'?'signup':'login'));
+$('auth-form').addEventListener('submit',async event=>{event.preventDefault();const email=$('email').value.trim(),password=$('password').value;$('auth-submit').disabled=true;try{if(mode==='signup'){const {data,error}=await supabase.auth.signUp({email,password,options:{emailRedirectTo:location.origin+location.pathname}});if(error)throw error;message(data.session?'Conta criada e acesso liberado.':'Conta criada! Abra o link enviado ao seu e-mail para confirmar o cadastro.');}else{const {error}=await supabase.auth.signInWithPassword({email,password});if(error)throw error;message('Login realizado.');}}catch(error){message(error.message||'Não foi possível concluir. Confira os dados.',true);}finally{$('auth-submit').disabled=false;}});
+$('forgot').addEventListener('click',async()=>{const email=$('email').value.trim();if(!email)return message('Digite seu e-mail acima para receber o link de recuperação.',true);$('forgot').disabled=true;try{const {error}=await supabase.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});if(error)throw error;message('Se o e-mail estiver cadastrado, você receberá um link para redefinir a senha.');}catch(error){message(error.message||'Não foi possível enviar o link.',true);}finally{$('forgot').disabled=false;}});
+$('logout').addEventListener('click',async()=>{await stopRemote();const {error}=await supabase.auth.signOut();if(error)message(error.message,true);});
+async function loadDevices(user){const list=$('device-list');list.textContent='Carregando dispositivos...';const {data,error}=await supabase.from('remote_devices').select('id,device_name,status,created_at,last_seen_at').eq('user_id',user.id).order('created_at',{ascending:false});if(error){list.textContent='Não foi possível carregar os dispositivos: '+error.message;return;}list.replaceChildren();if(!data.length){const p=document.createElement('p');p.className='hint';p.textContent='Nenhum dispositivo cadastrado ainda.';list.append(p);return;}for(const device of data){const item=document.createElement('article');item.className='device-item';const info=document.createElement('div'),name=document.createElement('strong'),status=document.createElement('span');name.textContent=device.device_name;status.className='hint';status.textContent='Status: '+({pending:'Aguardando pareamento',paired:'Pareado',offline:'Offline',revoked:'Acesso revogado'}[device.status]||device.status);info.append(name,status);item.append(info);if(device.status!=='revoked'){const revoke=document.createElement('button');revoke.type='button';revoke.className='danger';revoke.textContent='Revogar';revoke.addEventListener('click',async()=>{revoke.disabled=true;const {error:e}=await supabase.from('remote_devices').update({status:'revoked',updated_at:new Date().toISOString()}).eq('id',device.id).eq('user_id',user.id);if(e){message('Não foi possível revogar: '+e.message,true);revoke.disabled=false;}else await loadDevices(user);});item.append(revoke);}list.append(item);}}
+$('device-form').addEventListener('submit',async event=>{event.preventDefault();const {data:{user}}=await supabase.auth.getUser();if(!user)return;const button=$('device-form').querySelector('button');button.disabled=true;const {error}=await supabase.from('remote_devices').insert({user_id:user.id,device_name:$('device-name').value.trim()});if(error)message('Não foi possível adicionar: '+error.message,true);else{$('device-name').value='Meu Android';await loadDevices(user);}button.disabled=false;});
+async function startRemote(){if(!activeUser)return;try{await stopRemote();notice('Conectando canal privado...');channel=supabase.channel('raky-remote:'+activeUser.id,{config:{private:true,broadcast:{ack:true,self:false}}});channel.on('broadcast',{event:'signal'},async({payload})=>{try{if(!payload||payload.from==='web')return;if(payload.type==='answer'&&peer){await peer.setRemoteDescription(payload.description);for(const c of queuedCandidates.splice(0))await peer.addIceCandidate(c);notice('Android conectado. Aguardando vídeo...');}else if(payload.type==='candidate'&&peer&&payload.candidate){const c=new RTCIceCandidate(payload.candidate);if(peer.remoteDescription)await peer.addIceCandidate(c);else queuedCandidates.push(c);}else if(payload.type==='ready')notice('Android pronto. Iniciando chamada...');}catch(e){notice('Falha na sinalização: '+e.message);}});const status=await channel.subscribe();if(status!=='SUBSCRIBED')throw new Error('Não foi possível abrir o canal privado ('+status+').');peer=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'}]});peer.onicecandidate=async e=>{if(e.candidate&&channel)await channel.send({type:'broadcast',event:'signal',payload:{from:'web',type:'candidate',candidate:e.candidate.toJSON()}});};peer.ontrack=e=>{const v=$('screen');if(e.streams[0])v.srcObject=e.streams[0];$('placeholder').hidden=true;notice('Tela do Android ao vivo.');};peer.onconnectionstatechange=()=>{if(peer)notice('Conexão: '+peer.connectionState);};dataChannel=peer.createDataChannel('raky-control');dataChannel.onopen=()=>{$('remote-controls').hidden=false;notice('Controle conectado.');};dataChannel.onclose=()=>{$('remote-controls').hidden=true;};const offer=await peer.createOffer({offerToReceiveVideo:true,offerToReceiveAudio:false});await peer.setLocalDescription(offer);await channel.send({type:'broadcast',event:'signal',payload:{from:'web',type:'offer',description:peer.localDescription.toJSON()}});notice('Oferta enviada. Abra o app Raky Remote no Android para aceitar.');}catch(e){notice('Não conectou: '+e.message);await stopRemote();}}
+async function stopRemote(){if(dataChannel){try{dataChannel.close();}catch{}dataChannel=null;}if(peer){try{peer.close();}catch{}peer=null;}if(channel){try{await supabase.removeChannel(channel);}catch{}channel=null;}queuedCandidates=[];$('remote-controls').hidden=true;$('screen').srcObject=null;$('placeholder').hidden=false;notice('Desconectado.');}
+function sendControl(payload){if(!dataChannel||dataChannel.readyState!=='open')return notice('O controle ainda não está conectado.');dataChannel.send(JSON.stringify(payload));}
+$('start-remote').addEventListener('click',startRemote);$('stop-remote').addEventListener('click',stopRemote);
+$('remote-controls').querySelectorAll('[data-control]').forEach(b=>b.addEventListener('click',()=>sendControl({type:'control',action:b.dataset.control})));
+$('screen').addEventListener('pointerdown',e=>{const r=$('screen').getBoundingClientRect();sendControl({type:'touch',action:'down',x:Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),y:Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))});});
+$('screen').addEventListener('pointerup',e=>{const r=$('screen').getBoundingClientRect();sendControl({type:'touch',action:'up',x:Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),y:Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))});});
+$('screen').addEventListener('wheel',e=>{e.preventDefault();sendControl({type:'control',action:e.deltaY>0?'scroll_down':'scroll_up'});},{passive:false});
+async function renderSession(session){const signedIn=!!session?.user;authPanel.hidden=signedIn;dashboard.hidden=!signedIn;$('auth-status').textContent=signedIn?'● Conta conectada':'● Não conectado';$('auth-status').className='status '+(signedIn?'online':'offline');activeUser=session?.user||null;if(signedIn){$('user-email').textContent=session.user.email||'Conta autenticada';await loadDevices(session.user);}else{await stopRemote();}}
+supabase.auth.onAuthStateChange((_event,session)=>{queueMicrotask(()=>renderSession(session));});
+const {data:{session}}=await supabase.auth.getSession();await renderSession(session);

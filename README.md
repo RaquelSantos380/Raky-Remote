@@ -9,12 +9,15 @@ Painel web privado para controlar **um dispositivo Android próprio**, mediante 
 - Área privada para cadastrar e revogar dispositivos.
 - Banco de dados com RLS para separar dispositivos e sessões por usuário.
 - Canal Supabase Realtime privado, com políticas de acesso baseadas no usuário autenticado.
-- Painel web preparado para sinalização WebRTC, receber vídeo e enviar eventos de toque/rolagem por DataChannel.
+- Painel web com sinalização WebRTC, vídeo ao vivo e canal de dados para comandos remotos.
+- Mapeamento de toque que considera as barras pretas do vídeo, para os pontos tocados corresponderem à tela real.
+- Gestos de toque e arraste, rolagem, voltar e início, com captura de ponteiro no navegador.
+- Renovação automática da sessão Android durante uma captura ativa.
 
 ## Estado atual
 
 - Painel web com login, gerenciamento de dispositivos e sinalização privada.
-- Aplicativo Android com login/pareamento, autorização MediaProjection, captura WebRTC e comandos via AccessibilityService.
+- Aplicativo Android com login/pareamento, autorização MediaProjection, captura WebRTC, renovação de sessão e comandos via AccessibilityService.
 - A compilação e o teste ponta a ponta em aparelho físico são obrigatórios antes de considerar o controle remoto pronto.
 
 ## Arquitetura
@@ -48,6 +51,6 @@ GitHub Pages hospeda somente os arquivos estáticos. Supabase Realtime transport
 
 ## Validação pendente
 
-- Confirmar que o workflow Android compila o APK.
+- Recompilar o APK após as últimas alterações de gestos e renovação de sessão.
 - Instalar o APK atualizado, autorizar captura e acessibilidade e testar a chamada com o painel.
 - Configurar TURN se a rede não permitir conexão direta.

@@ -23,4 +23,5 @@ kotlin {
 
 dependencies {
     implementation("androidx.activity:activity-ktx:1.10.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

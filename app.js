@@ -2,7 +2,8 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.121.0';
 const supabase = createClient('https://wgtckgkblzkafifdyqng.supabase.co', 'sb_publishable_fmR6JrUZI-nZgmqx5v_Niw_5zXqYRRs', { auth: { autoRefreshToken:true, persistSession:true, detectSessionInUrl:true } });
 const $ = id => document.getElementById(id);
 const authPanel=$('auth-panel'), dashboard=$('dashboard'), authMessage=$('auth-message');
-let mode='login', channel=null, peer=null, dataChannel=null, activeUser=null, queuedCandidates=[];
+let mode='login', channel=null, activeUser=null, relaySocket=null, lastFrameUrl=null;
+const RELAY_URL='wss://raky-remote-relay.onrender.com/relay';
 function message(text,error=false){authMessage.textContent=text;authMessage.classList.toggle('error',error);}
 function notice(text){$('remote-status').textContent=text;}
 function setMode(next){mode=next;$('auth-title').textContent=mode==='signup'?'Criar sua conta':mode==='recovery'?'Definir nova senha':'Entrar na sua conta';$('auth-subtitle').textContent=mode==='signup'?'Confirme seu e-mail para ativar o acesso.':mode==='recovery'?'Escolha uma nova senha para sua conta.':'Use seu e-mail e sua senha.';$('auth-submit').textContent=mode==='signup'?'Criar conta':mode==='recovery'?'Salvar nova senha':'Entrar';$('password').autocomplete=mode==='signup'||mode==='recovery'?'new-password':'current-password';$('password').value='';$('mode-toggle').hidden=mode==='recovery';$('forgot').hidden=mode!=='login';message('');}
@@ -12,28 +13,52 @@ $('forgot').addEventListener('click',async()=>{const email=$('email').value.trim
 $('logout').addEventListener('click',async()=>{await stopRemote();const {error}=await supabase.auth.signOut();if(error)message(error.message,true);});
 async function loadDevices(user){const list=$('device-list');list.textContent='Carregando dispositivos...';const {data,error}=await supabase.from('remote_devices').select('id,device_name,status,created_at,last_seen_at').eq('user_id',user.id).order('created_at',{ascending:false});if(error){list.textContent='Não foi possível carregar os dispositivos: '+error.message;return;}list.replaceChildren();if(!data.length){const p=document.createElement('p');p.className='hint';p.textContent='Nenhum dispositivo cadastrado ainda.';list.append(p);return;}for(const device of data){const item=document.createElement('article');item.className='device-item';const info=document.createElement('div'),name=document.createElement('strong'),status=document.createElement('span');name.textContent=device.device_name;status.className='hint';status.textContent='Status: '+({pending:'Aguardando pareamento',paired:'Pareado',offline:'Offline',revoked:'Acesso revogado'}[device.status]||device.status);info.append(name,status);item.append(info);if(device.status!=='revoked'){const revoke=document.createElement('button');revoke.type='button';revoke.className='danger';revoke.textContent='Revogar';revoke.addEventListener('click',async()=>{revoke.disabled=true;const {error:e}=await supabase.from('remote_devices').update({status:'revoked',updated_at:new Date().toISOString()}).eq('id',device.id).eq('user_id',user.id);if(e){message('Não foi possível revogar: '+e.message,true);revoke.disabled=false;}else await loadDevices(user);});item.append(revoke);}list.append(item);}}
 $('device-form').addEventListener('submit',async event=>{event.preventDefault();const {data:{user}}=await supabase.auth.getUser();if(!user)return;const button=$('device-form').querySelector('button');button.disabled=true;const {error}=await supabase.from('remote_devices').insert({user_id:user.id,device_name:$('device-name').value.trim()});if(error)message('Não foi possível adicionar: '+error.message,true);else{$('device-name').value='Meu Android';await loadDevices(user);}button.disabled=false;});
-async function startRemote(){if(!activeUser)return;try{await stopRemote();notice('Conectando canal privado...');channel=supabase.channel('raky-remote:'+activeUser.id,{config:{private:true,broadcast:{ack:true,self:false}}});channel.on('broadcast',{event:'signal'},async({payload})=>{try{if(!payload||payload.from==='web')return;if(payload.type==='answer'&&peer){await peer.setRemoteDescription(payload.description);for(const c of queuedCandidates.splice(0))await peer.addIceCandidate(c);notice('Android conectado. Aguardando vídeo...');}else if(payload.type==='candidate'&&peer&&payload.candidate){const c=new RTCIceCandidate(payload.candidate);if(peer.remoteDescription)await peer.addIceCandidate(c);else queuedCandidates.push(c);}else if(payload.type==='ready')notice('Android pronto. Iniciando chamada...');}catch(e){notice('Falha na sinalização: '+e.message);}});await new Promise((resolve,reject)=>{channel.subscribe(status=>{if(status==='SUBSCRIBED')resolve();else if(status==='CHANNEL_ERROR'||status==='TIMED_OUT'||status==='CLOSED')reject(new Error('Canal privado: '+status));});});peer=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'}]});peer.onicecandidate=async e=>{if(e.candidate&&channel)await channel.send({type:'broadcast',event:'signal',payload:{from:'web',type:'candidate',candidate:e.candidate.toJSON()}});};peer.ontrack=e=>{const v=$('screen');if(e.streams[0])v.srcObject=e.streams[0];$('placeholder').hidden=true;notice('Tela do Android ao vivo.');};peer.onconnectionstatechange=()=>{if(peer)notice('Conexão: '+peer.connectionState);};peer.oniceconnectionstatechange=()=>{if(peer&&['failed','disconnected'].includes(peer.iceConnectionState))notice('Conexão de rede interrompida. Tente conectar novamente ou use uma rede diferente.');};dataChannel=peer.createDataChannel('raky-control');dataChannel.onopen=()=>{$('remote-controls').hidden=false;notice('Controle conectado.');};dataChannel.onclose=()=>{$('remote-controls').hidden=true;};const offer=await peer.createOffer({offerToReceiveVideo:true,offerToReceiveAudio:false});await peer.setLocalDescription(offer);await channel.send({type:'broadcast',event:'signal',payload:{from:'web',type:'offer',description:peer.localDescription.toJSON()}});notice('Oferta enviada. Abra o app Raky Remote no Android para aceitar.');}catch(e){notice('Não conectou: '+e.message);await stopRemote();}}
-async function stopRemote(){if(channel){try{await channel.send({type:'broadcast',event:'signal',payload:{from:'web',type:'hangup'}});}catch{}}if(dataChannel){try{dataChannel.close();}catch{}dataChannel=null;}if(peer){try{peer.close();}catch{}peer=null;}if(channel){try{await supabase.removeChannel(channel);}catch{}channel=null;}queuedCandidates=[];$('remote-controls').hidden=true;$('screen').srcObject=null;$('placeholder').hidden=false;notice('Desconectado.');}
-function sendControl(payload){if(!dataChannel||dataChannel.readyState!=='open')return notice('O controle ainda não está conectado.');dataChannel.send(JSON.stringify(payload));}
-$('start-remote').addEventListener('click',startRemote);$('stop-remote').addEventListener('click',stopRemote);
-$('remote-controls').querySelectorAll('[data-control]').forEach(b=>b.addEventListener('click',()=>sendControl({type:'control',action:b.dataset.control})));
-function screenPoint(event){
- const video=$('screen'),rect=video.getBoundingClientRect(),vw=video.videoWidth||rect.width,vh=video.videoHeight||rect.height;
- const scale=Math.min(rect.width/vw,rect.height/vh),shownW=vw*scale,shownH=vh*scale;
- const left=rect.left+(rect.width-shownW)/2,top=rect.top+(rect.height-shownH)/2;
- return {x:Math.max(0,Math.min(1,(event.clientX-left)/shownW)),y:Math.max(0,Math.min(1,(event.clientY-top)/shownH))};
+async function startRemote(){
+ if(!activeUser)return;
+ try{
+  await stopRemote();
+  notice('Conectando canal privado...');
+  channel=supabase.channel('raky-remote:'+activeUser.id,{config:{private:true,broadcast:{ack:true,self:false}}});
+  await new Promise((resolve,reject)=>{
+   channel.subscribe(status=>{if(status==='SUBSCRIBED')resolve();else if(status==='CHANNEL_ERROR'||status==='TIMED_OUT'||status==='CLOSED')reject(new Error('Canal privado: '+status));});
+  });
+  const {data:{session}}=await supabase.auth.getSession();
+  if(!session?.access_token)throw new Error('Sessão expirada. Entre novamente.');
+  notice('Abrindo transmissão segura...');
+  relaySocket=new WebSocket(RELAY_URL);
+  await new Promise((resolve,reject)=>{
+   const timeout=setTimeout(()=>reject(new Error('Tempo esgotado ao conectar o relay.')),20000);
+   relaySocket.onopen=()=>relaySocket.send(JSON.stringify({type:'auth',role:'web',token:session.access_token}));
+   relaySocket.onmessage=event=>{
+    if(typeof event.data==='string'){
+     const msg=JSON.parse(event.data);
+     if(msg.type==='ready'){clearTimeout(timeout);resolve();}
+     else if(msg.type==='error')notice('Relay: '+(msg.message||'erro'));
+    }else if(event.data instanceof Blob){
+     const url=URL.createObjectURL(event.data),screen=$('screen');
+     if(lastFrameUrl)URL.revokeObjectURL(lastFrameUrl);
+     lastFrameUrl=url;screen.src=url;$('placeholder').hidden=true;
+     notice('Tela do Android ao vivo.');
+    }
+   };
+   relaySocket.onerror=()=>{clearTimeout(timeout);reject(new Error('Não foi possível conectar ao relay.'));};
+   relaySocket.onclose=()=>{$('remote-controls').hidden=true;};
+  });
+  await channel.send({type:'broadcast',event:'signal',payload:{from:'web',type:'offer'}});
+  notice('Solicitação enviada. Aceite no Android para iniciar a transmissão.');
+ }catch(e){notice('Não conectou: '+e.message);await stopRemote();}
 }
-$('screen').addEventListener('pointerdown',e=>{
- if(!dataChannel||dataChannel.readyState!=='open')return;
- e.preventDefault();$('screen').setPointerCapture?.(e.pointerId);
- const p=screenPoint(e);sendControl({type:'touch',action:'down',x:p.x,y:p.y});
-});
-$('screen').addEventListener('pointerup',e=>{
- e.preventDefault();const p=screenPoint(e);sendControl({type:'touch',action:'up',x:p.x,y:p.y});
-});
-$('screen').addEventListener('pointercancel',()=>sendControl({type:'touch',action:'cancel'}));
-$('screen').addEventListener('contextmenu',e=>e.preventDefault());
-$('screen').addEventListener('wheel',e=>{e.preventDefault();sendControl({type:'control',action:e.deltaY>0?'scroll_down':'scroll_up'});},{passive:false});
+async function stopRemote(){
+ if(channel){try{await channel.send({type:'broadcast',event:'signal',payload:{from:'web',type:'hangup'}});}catch{}}
+ if(relaySocket){try{relaySocket.close(1000,'user disconnected');}catch{}relaySocket=null;}
+ if(channel){try{await supabase.removeChannel(channel);}catch{}channel=null;}
+ if(lastFrameUrl){URL.revokeObjectURL(lastFrameUrl);lastFrameUrl=null;}
+ $('remote-controls').hidden=true;$('screen').removeAttribute('src');$('placeholder').hidden=false;notice('Desconectado.');
+}
+function sendControl(payload){
+ if(!relaySocket||relaySocket.readyState!==WebSocket.OPEN)return notice('O controle ainda não está conectado.');
+ relaySocket.send(JSON.stringify(payload));
+}
 async function renderSession(session){const signedIn=!!session?.user&&mode!=='recovery';authPanel.hidden=signedIn;dashboard.hidden=!signedIn;$('auth-status').textContent=signedIn?'● Conta conectada':'● Não conectado';$('auth-status').className='status '+(signedIn?'online':'offline');activeUser=session?.user||null;if(signedIn){$('user-email').textContent=session.user.email||'Conta autenticada';await loadDevices(session.user);}else{await stopRemote();}}
 supabase.auth.onAuthStateChange((event,session)=>{if(event==='PASSWORD_RECOVERY'){authPanel.hidden=false;dashboard.hidden=true;setMode('recovery');message('Link validado. Agora escolha sua nova senha.');}queueMicrotask(()=>renderSession(session));});
 const {data:{session}}=await supabase.auth.getSession();await renderSession(session);

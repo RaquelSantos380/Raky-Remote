@@ -20,7 +20,7 @@ class RemoteAccessibilityService : AccessibilityService() {
         fun handleRemoteCommand(json: JSONObject) {
             val service = instance ?: return
             when (json.optString("type")) {
-                "control" -> when (json.optString("action")) {
+                "control" -> when (json.optString("action")) {\n                    "touch" -> when (json.optString("touchAction")) {\n                        "down" -> touchStart = Pair(json.optDouble("x", 0.5).toFloat().coerceIn(0f, 1f), json.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f))\n                        "cancel" -> touchStart = null\n                        "up" -> {\n                            val x = json.optDouble("x", 0.5).toFloat().coerceIn(0f, 1f)\n                            val y = json.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f)\n                            val start = touchStart ?: Pair(x, y); touchStart = null\n                            val distance = kotlin.math.hypot(x - start.first, y - start.second)\n                            val duration = if (distance < 0.012f) 75L else (180L + distance * 220L).toLong().coerceIn(180L, 420L)\n                            service.swipe(start.first, start.second, x, y, duration)\n                        }\n                    }
                     "back" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
                     "home" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
                     "scroll_up" -> service.swipe(0.5f, 0.78f, 0.5f, 0.28f)

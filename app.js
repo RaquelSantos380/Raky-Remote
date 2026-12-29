@@ -59,6 +59,26 @@ function sendControl(payload){
  if(!relaySocket||relaySocket.readyState!==WebSocket.OPEN)return notice('O controle ainda não está conectado.');
  relaySocket.send(JSON.stringify(payload));
 }
+function screenPoint(event){
+ const screen=$('screen'),rect=screen.getBoundingClientRect(),sw=screen.naturalWidth||rect.width,sh=screen.naturalHeight||rect.height;
+ const scale=Math.min(rect.width/sw,rect.height/sh),shownW=sw*scale,shownH=sh*scale;
+ const left=rect.left+(rect.width-shownW)/2,top=rect.top+(rect.height-shownH)/2;
+ return {x:Math.max(0,Math.min(1,(event.clientX-left)/shownW)),y:Math.max(0,Math.min(1,(event.clientY-top)/shownH))};
+}
+$('screen').addEventListener('pointerdown',e=>{
+ if(!relaySocket||relaySocket.readyState!==WebSocket.OPEN)return;
+ e.preventDefault();$('screen').setPointerCapture?.(e.pointerId);
+ const p=screenPoint(e);sendControl({type:'control',action:'touch',touchAction:'down',x:p.x,y:p.y});
+});
+$('screen').addEventListener('pointerup',e=>{
+ e.preventDefault();const p=screenPoint(e);sendControl({type:'control',action:'touch',touchAction:'up',x:p.x,y:p.y});
+});
+$('screen').addEventListener('pointercancel',()=>sendControl({type:'control',action:'touch',touchAction:'cancel'}));
+$('screen').addEventListener('contextmenu',e=>e.preventDefault());
+$('screen').addEventListener('wheel',e=>{e.preventDefault();sendControl({type:'control',action:e.deltaY>0?'scroll_down':'scroll_up'});},{passive:false});
+$('start-remote').addEventListener('click',startRemote);
+$('stop-remote').addEventListener('click',stopRemote);
+$('remote-controls').querySelectorAll('[data-control]').forEach(b=>b.addEventListener('click',()=>sendControl({type:'control',action:b.dataset.control})));
 async function renderSession(session){const signedIn=!!session?.user&&mode!=='recovery';authPanel.hidden=signedIn;dashboard.hidden=!signedIn;$('auth-status').textContent=signedIn?'● Conta conectada':'● Não conectado';$('auth-status').className='status '+(signedIn?'online':'offline');activeUser=session?.user||null;if(signedIn){$('user-email').textContent=session.user.email||'Conta autenticada';await loadDevices(session.user);}else{await stopRemote();}}
 supabase.auth.onAuthStateChange((event,session)=>{if(event==='PASSWORD_RECOVERY'){authPanel.hidden=false;dashboard.hidden=true;setMode('recovery');message('Link validado. Agora escolha sua nova senha.');}queueMicrotask(()=>renderSession(session));});
 const {data:{session}}=await supabase.auth.getSession();await renderSession(session);

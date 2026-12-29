@@ -92,6 +92,31 @@ class ScreenCaptureService : Service() {
         }, 45, 45, TimeUnit.MINUTES)
     }
 
+    /**
+     * WebRTC native initialization is process-wide. Keep the factory and EGL
+     * context alive for the service lifetime instead of recreating them per offer.
+     */
+    private fun ensureWebRtcFactory() {
+        synchronized(WEBRTC_INIT_LOCK) {
+            if (!webRtcInitialized) {
+                PeerConnectionFactory.initialize(
+                    PeerConnectionFactory.InitializationOptions.builder(applicationContext)
+                        .createInitializationOptions()
+                )
+                webRtcInitialized = true
+            }
+        }
+        if (egl == null) egl = EglBase.create()
+        if (factory == null) {
+            val context = egl?.eglBaseContext ?: throw IllegalStateException("Contexto EGL indisponível.")
+            factory = PeerConnectionFactory.builder()
+                .setVideoEncoderFactory(DefaultVideoEncoderFactory(context, false, false))
+                .setVideoDecoderFactory(DefaultVideoDecoderFactory(context))
+                .createPeerConnectionFactory()
+                ?: throw IllegalStateException("Não foi possível criar a fábrica WebRTC.")
+        }
+    }
+
     private fun acceptOffer(signal: JSONObject) {
         val data = permissionData
         if (data == null) { updateNotification("Autorize a captura de tela no aplicativo antes de conectar."); return }
@@ -104,15 +129,12 @@ class ScreenCaptureService : Service() {
                 PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
                 PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer()
             )
-            PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(applicationContext).createInitializationOptions())
-            egl = EglBase.create()
-            factory = PeerConnectionFactory.builder()
-                .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl!!.eglBaseContext, true, true))
-                .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl!!.eglBaseContext))
-                .createPeerConnectionFactory()
+            ensureWebRtcFactory()
+            val activeFactory = factory ?: throw IllegalStateException("A fábrica WebRTC não foi inicializada.")
+            val activeEgl = egl ?: throw IllegalStateException("O contexto gráfico WebRTC não foi inicializado.")
             val config = PeerConnection.RTCConfiguration(iceServers)
             config.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
-            peer = factory!!.createPeerConnection(config, object : PeerConnection.Observer {
+            peer = activeFactory.createPeerConnection(config, object : PeerConnection.Observer {
                 override fun onSignalingChange(state: PeerConnection.SignalingState?) {}
                 override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
                     updateNotification("WebRTC: " + state.toString())
@@ -135,14 +157,14 @@ class ScreenCaptureService : Service() {
             capturer = ScreenCapturerAndroid(data, object : MediaProjection.Callback() {
                 override fun onStop() { updateNotification("A captura foi encerrada pelo Android."); stopCall() }
             })
-            surfaceHelper = SurfaceTextureHelper.create("RakyScreenCapture", egl!!.eglBaseContext)
-            videoSource = factory!!.createVideoSource(true)
+            surfaceHelper = SurfaceTextureHelper.create("RakyScreenCapture", activeEgl.eglBaseContext)
+            videoSource = activeFactory.createVideoSource(true)
             capturer!!.initialize(surfaceHelper!!, applicationContext, videoSource!!.capturerObserver)
             val metrics = DisplayMetrics()
             @Suppress("DEPRECATION")
             (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
             capturer!!.startCapture(metrics.widthPixels.coerceAtLeast(360), metrics.heightPixels.coerceAtLeast(640), 15)
-            videoTrack = factory!!.createVideoTrack("raky-screen", videoSource!!)
+            videoTrack = activeFactory.createVideoTrack("raky-screen", videoSource!!)
             peer!!.addTrack(videoTrack!!, listOf("raky-screen-stream"))
 
             val remoteSdp = SessionDescription(SessionDescription.Type.OFFER, description.getString("sdp"))
@@ -216,8 +238,7 @@ class ScreenCaptureService : Service() {
         capturer = null
         try { videoTrack?.dispose(); videoSource?.dispose(); surfaceHelper?.dispose() } catch (_: Exception) {}
         videoTrack = null; videoSource = null; surfaceHelper = null
-        try { factory?.dispose(); egl?.release() } catch (_: Exception) {}
-        factory = null; egl = null
+        // Factory/EGL are retained between calls and released with the service.
         synchronized(pendingCandidates) { pendingCandidates.clear() }
     }
 
@@ -243,7 +264,15 @@ class ScreenCaptureService : Service() {
             .notify(NOTIFICATION_ID, buildNotification(message))
     }
     override fun onDestroy() {
-        stopCall(); signaling?.shutdown(); signaling = null; permissionData = null; tokenRefresher.shutdownNow()
+        stopCall()
+        signaling?.shutdown()
+        signaling = null
+        permissionData = null
+        tokenRefresher.shutdownNow()
+        try { factory?.dispose() } catch (_: Exception) {}
+        factory = null
+        try { egl?.release() } catch (_: Exception) {}
+        egl = null
         super.onDestroy()
     }
     override fun onBind(intent: Intent?): IBinder? = null
@@ -253,5 +282,7 @@ class ScreenCaptureService : Service() {
         const val ACTION_SHOW_OFFER = "com.raky.remote.SHOW_OFFER"
         const val ACTION_STOP = "com.raky.remote.STOP_CAPTURE"
         private const val NOTIFICATION_ID = 410
+        private val WEBRTC_INIT_LOCK = Any()
+        @Volatile private var webRtcInitialized = false
     }
 }

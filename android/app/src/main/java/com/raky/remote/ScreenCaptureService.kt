@@ -6,40 +6,49 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
-import android.util.DisplayMetrics
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.Image
+import android.media.ImageReader
 import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
+import android.util.DisplayMetrics
 import android.view.WindowManager
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import org.json.JSONObject
-import org.webrtc.*
-import java.util.concurrent.Executors
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class ScreenCaptureService : Service() {
     private var permissionData: Intent? = null
     private var accessToken: String? = null
     private var refreshToken: String? = null
-    private val tokenRefresher = Executors.newSingleThreadScheduledExecutor()
     private var signaling: SupabaseRealtimeListener? = null
-    private var peer: PeerConnection? = null
-    private var factory: PeerConnectionFactory? = null
-    private var egl: EglBase? = null
-    private var capturer: ScreenCapturerAndroid? = null
-    private var surfaceHelper: SurfaceTextureHelper? = null
-    private var videoSource: VideoSource? = null
-    private var videoTrack: VideoTrack? = null
-    private var dataChannel: DataChannel? = null
-    private val pendingCandidates = mutableListOf<IceCandidate>()
+    private val client = OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).build()
+    private var relay: WebSocket? = null
+    private var projection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
+    private var captureThread: HandlerThread? = null
+    private var captureHandler: Handler? = null
+    private val connected = AtomicBoolean(false)
+    @Volatile private var lastFrameAt = 0L
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
-            ACTION_ACCEPT_OFFER -> {
-                val offer = intent.getStringExtra("offer")
-                if (!offer.isNullOrBlank()) acceptOffer(JSONObject(offer))
-                return START_STICKY
-            }
+            ACTION_ACCEPT_OFFER -> { startRelayCapture(); return START_STICKY }
             ACTION_START -> {
                 permissionData = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra("resultData", Intent::class.java) else {
                     @Suppress("DEPRECATION") intent.getParcelableExtra("resultData")
@@ -50,7 +59,6 @@ class ScreenCaptureService : Service() {
                 startForeground(NOTIFICATION_ID, buildNotification("Aguardando solicitação de conexão no site."))
                 if (permissionData == null || accessToken.isNullOrBlank()) { stopSelf(); return START_NOT_STICKY }
                 startSignaling()
-                scheduleTokenRefresh()
             }
         }
         return START_STICKY
@@ -64,182 +72,112 @@ class ScreenCaptureService : Service() {
                     val open = Intent(this, MainActivity::class.java).setAction(ACTION_SHOW_OFFER)
                         .putExtra("offer", signal.toString())
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    try { startActivity(open) } catch (_: Exception) {
-                        updateNotification("Solicitação recebida. Abra o Raky Remote para aceitar.")
-                    }
+                    try { startActivity(open) } catch (_: Exception) { updateNotification("Solicitação recebida. Abra o Raky Remote para aceitar.") }
                 }
-                "candidate" -> signal.optJSONObject("candidate")?.let { addRemoteCandidate(it) }
-                "hangup" -> stopCall()
+                "hangup" -> stopRelayCapture()
             }
         }, onStatus = { updateNotification(it) })
         signaling?.start(accessToken!!)
     }
 
-
-    private fun scheduleTokenRefresh() {
-        tokenRefresher.scheduleWithFixedDelay({
-            val currentRefresh = refreshToken ?: return@scheduleWithFixedDelay
-            try {
-                val auth = SupabaseRemote.refresh(currentRefresh)
-                refreshToken = auth.refreshToken
-                accessToken = auth.accessToken
-                SecureTokenStore(this).save(auth.refreshToken)
-                signaling?.start(auth.accessToken)
-                updateNotification("Sessão renovada. Aguardando conexão segura.")
-            } catch (e: Exception) {
-                updateNotification("Não foi possível renovar a sessão. Abra o app e entre novamente.")
-            }
-        }, 45, 45, TimeUnit.MINUTES)
-    }
-
-    /**
-     * WebRTC native initialization is process-wide. Keep the factory and EGL
-     * context alive for the service lifetime instead of recreating them per offer.
-     */
-    private fun ensureWebRtcFactory() {
-        synchronized(WEBRTC_INIT_LOCK) {
-            if (!webRtcInitialized) {
-                PeerConnectionFactory.initialize(
-                    PeerConnectionFactory.InitializationOptions.builder(applicationContext)
-                        .createInitializationOptions()
-                )
-                webRtcInitialized = true
-            }
-        }
-        if (egl == null) egl = EglBase.create()
-        if (factory == null) {
-            val context = egl?.eglBaseContext ?: throw IllegalStateException("Contexto EGL indisponível.")
-            factory = PeerConnectionFactory.builder()
-                .setVideoEncoderFactory(DefaultVideoEncoderFactory(context, false, false))
-                .setVideoDecoderFactory(DefaultVideoDecoderFactory(context))
-                .createPeerConnectionFactory()
-                ?: throw IllegalStateException("Não foi possível criar a fábrica WebRTC.")
-        }
-    }
-
-    private fun acceptOffer(signal: JSONObject) {
+    private fun startRelayCapture() {
+        if (connected.get()) { updateNotification("Transmissão já está ativa."); return }
         val data = permissionData
-        if (data == null) { updateNotification("Autorize a captura de tela no aplicativo antes de conectar."); return }
+        val token = accessToken
+        if (data == null || token.isNullOrBlank()) { updateNotification("Autorize novamente a captura da tela."); return }
         try {
-            val candidatesAlreadyReceived = synchronized(pendingCandidates) { pendingCandidates.toList() }
-            stopCall()
-            synchronized(pendingCandidates) { pendingCandidates.addAll(candidatesAlreadyReceived) }
-            val description = signal.getJSONObject("description")
-            val iceServers = listOf(
-                PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
-                PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer()
-            )
-            ensureWebRtcFactory()
-            val activeFactory = factory ?: throw IllegalStateException("A fábrica WebRTC não foi inicializada.")
-            val activeEgl = egl ?: throw IllegalStateException("O contexto gráfico WebRTC não foi inicializado.")
-            val config = PeerConnection.RTCConfiguration(iceServers)
-            config.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
-            peer = activeFactory.createPeerConnection(config, object : PeerConnection.Observer {
-                override fun onSignalingChange(state: PeerConnection.SignalingState?) {}
-                override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
-                    updateNotification("WebRTC: " + state.toString())
-                }
-                override fun onIceConnectionReceivingChange(receiving: Boolean) {}
-                override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) {}
-                override fun onIceCandidate(candidate: IceCandidate) {
-                    signaling?.sendSignal(JSONObject().put("from", "android").put("type", "candidate")
-                        .put("candidate", JSONObject().put("sdpMid", candidate.sdpMid)
-                            .put("sdpMLineIndex", candidate.sdpMLineIndex).put("candidate", candidate.sdp)))
-                }
-                override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) {}
-                override fun onAddStream(stream: MediaStream?) {}
-                override fun onRemoveStream(stream: MediaStream?) {}
-                override fun onDataChannel(channel: DataChannel?) { if (channel != null) attachDataChannel(channel) }
-                override fun onRenegotiationNeeded() {}
-                override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {}
-            }) ?: throw IllegalStateException("Não foi possível criar a conexão WebRTC.")
-
-            capturer = ScreenCapturerAndroid(data, object : MediaProjection.Callback() {
-                override fun onStop() { updateNotification("A captura foi encerrada pelo Android."); stopCall() }
-            })
-            surfaceHelper = SurfaceTextureHelper.create("RakyScreenCapture", activeEgl.eglBaseContext)
-            videoSource = activeFactory.createVideoSource(true)
-            capturer!!.initialize(surfaceHelper!!, applicationContext, videoSource!!.capturerObserver)
+            val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            projection = manager.getMediaProjection(android.app.Activity.RESULT_OK, data)
+                ?: throw IllegalStateException("O Android não liberou a captura.")
             val metrics = DisplayMetrics()
             @Suppress("DEPRECATION")
             (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
-            capturer!!.startCapture(metrics.widthPixels.coerceAtLeast(360), metrics.heightPixels.coerceAtLeast(640), 15)
-            videoTrack = activeFactory.createVideoTrack("raky-screen", videoSource!!)
-            peer!!.addTrack(videoTrack!!, listOf("raky-screen-stream"))
-
-            val remoteSdp = SessionDescription(SessionDescription.Type.OFFER, description.getString("sdp"))
-            peer!!.setRemoteDescription(object : SdpObserver {
-                override fun onCreateSuccess(desc: SessionDescription?) {}
-                override fun onSetSuccess() {
-                    synchronized(pendingCandidates) {
-                        pendingCandidates.forEach { peer?.addIceCandidate(it) }
-                        pendingCandidates.clear()
-                    }
-                    peer?.createAnswer(object : SdpObserver {
-                        override fun onCreateSuccess(answer: SessionDescription?) {
-                            if (answer == null) { updateNotification("Resposta WebRTC vazia."); return }
-                            peer?.setLocalDescription(object : SdpObserver {
-                                override fun onCreateSuccess(desc: SessionDescription?) {}
-                                override fun onSetSuccess() {
-                                    signaling?.sendSignal(JSONObject().put("from", "android").put("type", "answer")
-                                        .put("description", JSONObject().put("type", "answer").put("sdp", answer.description)))
-                                    updateNotification("Transmitindo tela. Controle remoto conectado quando o navegador confirmar.")
-                                }
-                                override fun onCreateFailure(error: String?) { updateNotification("Falha ao preparar resposta: " + error) }
-                                override fun onSetFailure(error: String?) { updateNotification("Falha ao ativar resposta: " + error) }
-                            }, answer)
-                        }
-                        override fun onSetSuccess() {}
-                        override fun onCreateFailure(error: String?) { updateNotification("Falha ao criar resposta: " + error) }
-                        override fun onSetFailure(error: String?) {}
-                    }, MediaConstraints())
-                }
-                override fun onCreateFailure(error: String?) {}
-                override fun onSetFailure(error: String?) { updateNotification("Oferta recusada pelo WebRTC: " + error) }
-            }, remoteSdp)
+            val width = metrics.widthPixels.coerceIn(360, 1440)
+            val height = (metrics.heightPixels * (width.toFloat() / metrics.widthPixels)).toInt().coerceAtLeast(640)
+            captureThread = HandlerThread("RakyJpegCapture").also { it.start() }
+            captureHandler = Handler(captureThread!!.looper)
+            imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+            imageReader!!.setOnImageAvailableListener({ reader -> encodeAndSend(reader) }, captureHandler)
+            projection!!.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() { stopRelayCapture(); updateNotification("A captura foi encerrada pelo Android.") }
+            }, captureHandler)
+            virtualDisplay = projection!!.createVirtualDisplay(
+                "RakyRemoteScreen", width, height, metrics.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, imageReader!!.surface, null, captureHandler
+            )
+            connectRelay(token)
         } catch (e: Exception) {
-            updateNotification("Não foi possível iniciar a transmissão: " + (e.message ?: "erro"))
-            stopCall()
+            updateNotification("Falha ao iniciar captura: " + (e.message ?: "erro"))
+            stopRelayCapture()
         }
     }
 
-    private fun addRemoteCandidate(json: JSONObject) {
-        try {
-            val candidate = IceCandidate(json.optString("sdpMid"), json.optInt("sdpMLineIndex"), json.getString("candidate"))
-            val current = peer
-            if (current?.remoteDescription != null) current.addIceCandidate(candidate)
-            else synchronized(pendingCandidates) { pendingCandidates.add(candidate) }
-        } catch (_: Exception) {}
-    }
-
-    private fun attachDataChannel(channel: DataChannel) {
-        dataChannel?.unregisterObserver()
-        dataChannel = channel
-        channel.registerObserver(object : DataChannel.Observer {
-            override fun onBufferedAmountChange(previousAmount: Long) {}
-            override fun onStateChange() {
-                if (channel.state() == DataChannel.State.OPEN) updateNotification("Vídeo e controle conectados.")
+    private fun connectRelay(token: String) {
+        updateNotification("Conectando ao canal seguro de vídeo...")
+        val request = Request.Builder().url(RELAY_URL).build()
+        relay = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                webSocket.send(JSONObject().put("type", "auth").put("role", "android").put("token", token).toString())
             }
-            override fun onMessage(buffer: DataChannel.Buffer) {
-                if (buffer.binary) return
-                val bytes = ByteArray(buffer.data.remaining())
-                buffer.data.get(bytes)
-                try { RemoteAccessibilityService.handleRemoteCommand(JSONObject(String(bytes))) } catch (_: Exception) {}
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                try {
+                    val msg = JSONObject(text)
+                    when (msg.optString("type")) {
+                        "ready" -> { connected.set(true); updateNotification("Transmitindo tela. Controle remoto disponível.") }
+                        "control" -> RemoteAccessibilityService.handleRemoteCommand(msg)
+                        "error" -> updateNotification("Relay: " + msg.optString("message"))
+                    }
+                } catch (_: Exception) {}
+            }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                connected.set(false); updateNotification("Falha no relay: " + (t.message ?: "rede indisponível"))
+            }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                connected.set(false); updateNotification("Canal de transmissão encerrado.")
             }
         })
     }
 
-    private fun stopCall() {
-        try { dataChannel?.unregisterObserver(); dataChannel?.close(); dataChannel?.dispose() } catch (_: Exception) {}
-        dataChannel = null
-        try { peer?.close(); peer?.dispose() } catch (_: Exception) {}
-        peer = null
-        try { capturer?.stopCapture(); capturer?.dispose() } catch (_: Exception) {}
-        capturer = null
-        try { videoTrack?.dispose(); videoSource?.dispose(); surfaceHelper?.dispose() } catch (_: Exception) {}
-        videoTrack = null; videoSource = null; surfaceHelper = null
-        // Factory/EGL are retained between calls and released with the service.
-        synchronized(pendingCandidates) { pendingCandidates.clear() }
+    private fun encodeAndSend(reader: ImageReader) {
+        val now = System.currentTimeMillis()
+        if (now - lastFrameAt < 180 || !connected.get()) {
+            val skipped = reader.acquireLatestImage(); skipped?.close(); return
+        }
+        val image = reader.acquireLatestImage() ?: return
+        try {
+            val plane = image.planes[0]
+            val pixelStride = plane.pixelStride
+            val rowStride = plane.rowStride
+            val paddedWidth = rowStride / pixelStride
+            val padded = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
+            padded.copyPixelsFromBuffer(plane.buffer)
+            val frame = Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
+            val bytes = ByteArrayOutputStream()
+            frame.compress(Bitmap.CompressFormat.JPEG, 55, bytes)
+            val payload = bytes.toByteArray()
+            if (payload.size < MAX_FRAME_BYTES && connected.get()) {
+                if (relay?.send(okio.ByteString.of(*payload)) == true) lastFrameAt = now
+            }
+            frame.recycle()
+            padded.recycle()
+            bytes.close()
+        } catch (_: Exception) {
+        } finally { image.close() }
+    }
+
+    private fun stopRelayCapture() {
+        connected.set(false)
+        try { relay?.close(1000, "capture stopped") } catch (_: Exception) {}
+        relay = null
+        try { virtualDisplay?.release() } catch (_: Exception) {}
+        virtualDisplay = null
+        try { imageReader?.setOnImageAvailableListener(null, null); imageReader?.close() } catch (_: Exception) {}
+        imageReader = null
+        try { projection?.stop() } catch (_: Exception) {}
+        projection = null
+        try { captureThread?.quitSafely() } catch (_: Exception) {}
+        captureThread = null
+        captureHandler = null
     }
 
     private fun createNotificationChannel() {
@@ -249,30 +187,25 @@ class ScreenCaptureService : Service() {
         }
     }
     private fun buildNotification(message: String): Notification {
-        val stopIntent = PendingIntent.getService(this, 2,
-            Intent(this, ScreenCaptureService::class.java).setAction(ACTION_STOP),
+        val stopIntent = PendingIntent.getService(this, 2, Intent(this, ScreenCaptureService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, "raky_capture") else {
             @Suppress("DEPRECATION") Notification.Builder(this)
         }
-        return builder.setContentTitle("Raky Remote ativo").setContentText(message)
-            .setSmallIcon(android.R.drawable.ic_menu_view).setOngoing(true)
-            .addAction(android.R.drawable.ic_media_pause, "Parar", stopIntent).build()
+        return builder.setContentTitle("Raky Remote ativo").setContentText(message).setSmallIcon(android.R.drawable.ic_menu_view)
+            .setOngoing(true).addAction(android.R.drawable.ic_media_pause, "Parar", stopIntent).build()
     }
     private fun updateNotification(message: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) getSystemService(NotificationManager::class.java)
             .notify(NOTIFICATION_ID, buildNotification(message))
     }
     override fun onDestroy() {
-        stopCall()
+        stopRelayCapture()
         signaling?.shutdown()
         signaling = null
         permissionData = null
-        tokenRefresher.shutdownNow()
-        try { factory?.dispose() } catch (_: Exception) {}
-        factory = null
-        try { egl?.release() } catch (_: Exception) {}
-        egl = null
+        client.dispatcher.executorService.shutdown()
+        client.connectionPool.evictAll()
         super.onDestroy()
     }
     override fun onBind(intent: Intent?): IBinder? = null
@@ -282,7 +215,7 @@ class ScreenCaptureService : Service() {
         const val ACTION_SHOW_OFFER = "com.raky.remote.SHOW_OFFER"
         const val ACTION_STOP = "com.raky.remote.STOP_CAPTURE"
         private const val NOTIFICATION_ID = 410
-        private val WEBRTC_INIT_LOCK = Any()
-        @Volatile private var webRtcInitialized = false
+        private const val MAX_FRAME_BYTES = 1_500_000
+        private const val RELAY_URL = "wss://raky-remote-relay.onrender.com/relay"
     }
 }

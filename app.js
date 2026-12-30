@@ -71,9 +71,11 @@ async function startRemote(){
   const sent=await channel.send({type:'broadcast',event:'signal',payload:{from:'web',type:'offer',requestId:activeRequestId}});
   if(sent!=='ok')throw new Error('O canal não confirmou o envio da solicitação.');
   notice('Solicitação enviada. Aguardando confirmação do Android...');
-  requestTimer=setTimeout(()=>{
-   if(!androidReceived)notice('O celular não respondeu. Abra o Raky Remote no Android, confira a conta e a captura autorizada e tente novamente.');
-  },15000);
+  if(!androidReceived&&!androidAccepted){
+   requestTimer=setTimeout(()=>{
+    if(!androidReceived&&!androidAccepted)notice('O celular não respondeu. Abra o Raky Remote no Android, confira a conta e a captura autorizada e tente novamente.');
+   },15000);
+  }
  }catch(e){notice('Não conectou: '+e.message);await stopRemote();}
 }
 async function stopRemote(){

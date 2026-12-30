@@ -48,6 +48,7 @@ async function startRemote(){
   if(!session?.access_token)throw new Error('Sessão expirada. Entre novamente.');
   notice('Abrindo transmissão segura...');
   relaySocket=new WebSocket(RELAY_URL);
+  relaySocket.binaryType='arraybuffer';
   await new Promise((resolve,reject)=>{
    const timeout=setTimeout(()=>reject(new Error('Tempo esgotado ao conectar o relay.')),20000);
    relaySocket.onopen=()=>relaySocket.send(JSON.stringify({type:'auth',role:'web',token:session.access_token}));
@@ -56,8 +57,9 @@ async function startRemote(){
      const msg=JSON.parse(event.data);
      if(msg.type==='ready'){clearTimeout(timeout);resolve();}
      else if(msg.type==='error')notice('Relay: '+(msg.message||'erro'));
-    }else if(event.data instanceof Blob){
-     const url=URL.createObjectURL(event.data),screen=$('screen');
+    }else if(event.data instanceof ArrayBuffer){
+     const frame=new Blob([event.data],{type:'image/jpeg'});
+     const url=URL.createObjectURL(frame),screen=$('screen');
      if(lastFrameUrl)URL.revokeObjectURL(lastFrameUrl);
      lastFrameUrl=url;screen.src=url;$('placeholder').hidden=true;
      clearRemoteTimers();

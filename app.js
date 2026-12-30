@@ -115,7 +115,9 @@ $('screen').addEventListener('contextmenu',e=>e.preventDefault());
 $('screen').addEventListener('wheel',e=>{e.preventDefault();if(Date.now()<scrollLockedUntil)return;scrollLockedUntil=Date.now()+1100;sendControl({type:'control',action:e.deltaY>0?'scroll_down':'scroll_up'});},{passive:false});
 $('start-remote').addEventListener('click',startRemote);
 $('stop-remote').addEventListener('click',stopRemote);
-$('remote-controls').querySelectorAll('[data-control]').forEach(b=>b.addEventListener('click',()=>{const action=b.dataset.control;if(action==='scroll_down'||action==='scroll_up'){if(Date.now()<scrollLockedUntil)return;scrollLockedUntil=Date.now()+1100;b.disabled=true;setTimeout(()=>{b.disabled=false;},1100);}sendControl({type:'control',action});}));\n$('freeze-frame').addEventListener('click',freezeFrame);\n$('resume-live').addEventListener('click',resumeLive);
+$('remote-controls').querySelectorAll('[data-control]').forEach(b=>b.addEventListener('click',()=>{const action=b.dataset.control;if(action==='scroll_down'||action==='scroll_up'){if(Date.now()<scrollLockedUntil)return;scrollLockedUntil=Date.now()+1100;b.disabled=true;setTimeout(()=>{b.disabled=false;},1100);}sendControl({type:'control',action});}));
+$('freeze-frame').addEventListener('click',freezeFrame);
+$('resume-live').addEventListener('click',resumeLive);
 async function renderSession(session){const signedIn=!!session?.user&&mode!=='recovery';authPanel.hidden=signedIn;dashboard.hidden=!signedIn;$('auth-status').textContent=signedIn?'● Conta conectada':'● Não conectado';$('auth-status').className='status '+(signedIn?'online':'offline');activeUser=session?.user||null;if(signedIn){$('user-email').textContent=session.user.email||'Conta autenticada';await loadDevices(session.user);}else{await stopRemote();}}
 supabase.auth.onAuthStateChange((event,session)=>{if(event==='PASSWORD_RECOVERY'){authPanel.hidden=false;dashboard.hidden=true;setMode('recovery');message('Link validado. Agora escolha sua nova senha.');}queueMicrotask(()=>renderSession(session));});
 const {data:{session}}=await supabase.auth.getSession();await renderSession(session);

@@ -2,7 +2,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.121.0';
 const supabase = createClient('https://wgtckgkblzkafifdyqng.supabase.co', 'sb_publishable_fmR6JrUZI-nZgmqx5v_Niw_5zXqYRRs', { auth: { autoRefreshToken:true, persistSession:true, detectSessionInUrl:true } });
 const $ = id => document.getElementById(id);
 const authPanel=$('auth-panel'), dashboard=$('dashboard'), authMessage=$('auth-message');
-let mode='login', channel=null, activeUser=null, relaySocket=null, lastFrameUrl=null;
+let mode='login', channel=null, activeUser=null, relaySocket=null, lastFrameUrl=null, requestTimer=null, frameTimer=null, activeRequestId=null, androidReceived=false, androidAccepted=false;
 const RELAY_URL='wss://raky-remote-relay.onrender.com/relay';
 function message(text,error=false){authMessage.textContent=text;authMessage.classList.toggle('error',error);}
 function notice(text){$('remote-status').textContent=text;}
@@ -13,12 +13,34 @@ $('forgot').addEventListener('click',async()=>{const email=$('email').value.trim
 $('logout').addEventListener('click',async()=>{await stopRemote();const {error}=await supabase.auth.signOut();if(error)message(error.message,true);});
 async function loadDevices(user){const list=$('device-list');list.textContent='Carregando dispositivos...';const {data,error}=await supabase.from('remote_devices').select('id,device_name,status,created_at,last_seen_at').eq('user_id',user.id).order('created_at',{ascending:false});if(error){list.textContent='Não foi possível carregar os dispositivos: '+error.message;return;}list.replaceChildren();if(!data.length){const p=document.createElement('p');p.className='hint';p.textContent='Nenhum dispositivo cadastrado ainda.';list.append(p);return;}for(const device of data){const item=document.createElement('article');item.className='device-item';const info=document.createElement('div'),name=document.createElement('strong'),status=document.createElement('span');name.textContent=device.device_name;status.className='hint';status.textContent='Status: '+({pending:'Aguardando pareamento',paired:'Pareado',offline:'Offline',revoked:'Acesso revogado'}[device.status]||device.status);info.append(name,status);item.append(info);if(device.status!=='revoked'){const revoke=document.createElement('button');revoke.type='button';revoke.className='danger';revoke.textContent='Revogar';revoke.addEventListener('click',async()=>{revoke.disabled=true;const {error:e}=await supabase.from('remote_devices').update({status:'revoked',updated_at:new Date().toISOString()}).eq('id',device.id).eq('user_id',user.id);if(e){message('Não foi possível revogar: '+e.message,true);revoke.disabled=false;}else await loadDevices(user);});item.append(revoke);}list.append(item);}}
 $('device-form').addEventListener('submit',async event=>{event.preventDefault();const {data:{user}}=await supabase.auth.getUser();if(!user)return;const button=$('device-form').querySelector('button');button.disabled=true;const {error}=await supabase.from('remote_devices').insert({user_id:user.id,device_name:$('device-name').value.trim()});if(error)message('Não foi possível adicionar: '+error.message,true);else{$('device-name').value='Meu Android';await loadDevices(user);}button.disabled=false;});
+function clearRemoteTimers(){if(requestTimer){clearTimeout(requestTimer);requestTimer=null;}if(frameTimer){clearTimeout(frameTimer);frameTimer=null;}}
+function handleAndroidSignal(signal){
+ if(!signal||signal.from!=='android'||!activeRequestId||signal.requestId!==activeRequestId)return;
+ if(signal.type==='received'){
+  androidReceived=true;
+  notice('Celular recebeu a solicitação. Aguardando você aceitar no Android...');
+  if(requestTimer)clearTimeout(requestTimer);
+  requestTimer=setTimeout(()=>{if(!androidAccepted){notice('O celular recebeu, mas não houve aceite. Abra o Raky Remote no Android e toque em Aceitar.');}},45000);
+ }else if(signal.type==='accepted'){
+  androidAccepted=true;
+  if(requestTimer)clearTimeout(requestTimer);
+  notice('Solicitação aceita no Android. Preparando a transmissão...');
+  frameTimer=setTimeout(()=>{if(!lastFrameUrl)notice('O Android aceitou, mas a imagem não chegou. Confira a autorização de captura e o relay no celular.');},25000);
+ }else if(signal.type==='rejected'){
+  clearRemoteTimers();
+  notice('A solicitação foi recusada no Android.');
+  stopRemote();
+ }
+}
 async function startRemote(){
  if(!activeUser)return;
  try{
   await stopRemote();
+  activeRequestId=crypto.randomUUID();
+  androidReceived=false;androidAccepted=false;
   notice('Conectando canal privado...');
   channel=supabase.channel('raky-remote:'+activeUser.id,{config:{private:true,broadcast:{ack:true,self:false}}});
+  channel.on('broadcast',{event:'signal'},event=>handleAndroidSignal(event?.payload??event));
   await new Promise((resolve,reject)=>{
    channel.subscribe(status=>{if(status==='SUBSCRIBED')resolve();else if(status==='CHANNEL_ERROR'||status==='TIMED_OUT'||status==='CLOSED')reject(new Error('Canal privado: '+status));});
   });
@@ -38,17 +60,24 @@ async function startRemote(){
      const url=URL.createObjectURL(event.data),screen=$('screen');
      if(lastFrameUrl)URL.revokeObjectURL(lastFrameUrl);
      lastFrameUrl=url;screen.src=url;$('placeholder').hidden=true;
+     clearRemoteTimers();
+     $('remote-controls').hidden=false;
      notice('Tela do Android ao vivo.');
     }
    };
    relaySocket.onerror=()=>{clearTimeout(timeout);reject(new Error('Não foi possível conectar ao relay.'));};
    relaySocket.onclose=()=>{$('remote-controls').hidden=true;};
   });
-  await channel.send({type:'broadcast',event:'signal',payload:{from:'web',type:'offer'}});
-  notice('Solicitação enviada. Aceite no Android para iniciar a transmissão.');
+  const sent=await channel.send({type:'broadcast',event:'signal',payload:{from:'web',type:'offer',requestId:activeRequestId}});
+  if(sent!=='ok')throw new Error('O canal não confirmou o envio da solicitação.');
+  notice('Solicitação enviada. Aguardando confirmação do Android...');
+  requestTimer=setTimeout(()=>{
+   if(!androidReceived)notice('O celular não respondeu. Abra o Raky Remote no Android, confira a conta e a captura autorizada e tente novamente.');
+  },15000);
  }catch(e){notice('Não conectou: '+e.message);await stopRemote();}
 }
 async function stopRemote(){
+ clearRemoteTimers();activeRequestId=null;androidReceived=false;androidAccepted=false;
  if(channel){try{await channel.send({type:'broadcast',event:'signal',payload:{from:'web',type:'hangup'}});}catch{}}
  if(relaySocket){try{relaySocket.close(1000,'user disconnected');}catch{}relaySocket=null;}
  if(channel){try{await supabase.removeChannel(channel);}catch{}channel=null;}

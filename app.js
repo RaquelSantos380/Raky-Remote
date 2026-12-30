@@ -105,21 +105,22 @@ function screenPoint(event){
 function updateExpandButton(){
  const expanded=!!document.fullscreenElement||$('screen-container').classList.contains('is-expanded');
  const button=$('expand-screen');
- button.textContent=expanded?'⤢':'⛶';
- button.setAttribute('aria-label',expanded?'Reduzir tela':'Expandir tela');
- button.title=expanded?'Reduzir tela':'Expandir tela';
+ button.textContent=expanded?'⤢ REDUZIR':'⛶ TELA CHEIA';
+  button.setAttribute('aria-label',expanded?'Reduzir tela':'Expandir para tela cheia');
+  button.title=expanded?'Reduzir tela':'Expandir para tela cheia';
 }
 async function toggleScreenExpand(){
- const container=$('screen-container');
- try{
-  if(document.fullscreenElement){
-   await document.exitFullscreen();
-  }else if(container.requestFullscreen){
-   await container.requestFullscreen();
+  const container=$('screen-container');
+  const expanded=!!document.fullscreenElement||container.classList.contains('is-expanded');
+  if(expanded){
+   if(document.fullscreenElement&&document.exitFullscreen){try{await document.exitFullscreen();}catch{}}
+   container.classList.remove('is-expanded');document.body.classList.remove('screen-expanded');
   }else{
-   container.classList.toggle('is-expanded');
-   document.body.classList.toggle('screen-expanded',container.classList.contains('is-expanded'));
+   let entered=false;
+   if(container.requestFullscreen){try{await container.requestFullscreen();entered=!!document.fullscreenElement;}catch{}}
+   if(!entered){container.classList.add('is-expanded');document.body.classList.add('screen-expanded');}
   }
+  updateExpandButton();
  }catch(error){
   container.classList.toggle('is-expanded');
   document.body.classList.toggle('screen-expanded',container.classList.contains('is-expanded'));

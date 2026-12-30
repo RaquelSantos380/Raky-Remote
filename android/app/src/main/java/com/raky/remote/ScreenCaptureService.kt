@@ -44,6 +44,7 @@ class ScreenCaptureService : Service() {
     private var captureHandler: Handler? = null
     private val connected = AtomicBoolean(false)
     @Volatile private var lastFrameAt = 0L
+    @Volatile private var framesSent = 0
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -95,6 +96,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun startRelayCapture() {
+        framesSent = 0
         if (connected.get()) { updateNotification("Transmissão já está ativa."); return }
         val data = permissionData
         val token = accessToken
@@ -137,7 +139,13 @@ class ScreenCaptureService : Service() {
                 try {
                     val msg = JSONObject(text)
                     when (msg.optString("type")) {
-                        "ready" -> { connected.set(true); updateNotification("Transmitindo tela. Controle remoto disponível.") }
+                        "ready" -> {
+                            connected.set(true)
+                            updateNotification("Relay conectado. Verificando captura da tela...")
+                            Handler(mainLooper).postDelayed({
+                                if (connected.get() && framesSent == 0) updateNotification("Relay conectado, mas nenhum quadro de imagem foi enviado. Tente autorizar a captura novamente.")
+                            }, 8000)
+                        }
                         "control" -> RemoteAccessibilityService.handleRemoteCommand(msg)
                         "error" -> updateNotification("Relay: " + msg.optString("message"))
                     }
@@ -170,7 +178,11 @@ class ScreenCaptureService : Service() {
             frame.compress(Bitmap.CompressFormat.JPEG, 55, bytes)
             val payload = bytes.toByteArray()
             if (payload.size < MAX_FRAME_BYTES && connected.get()) {
-                if (relay?.send(okio.ByteString.of(*payload)) == true) lastFrameAt = now
+                if (relay?.send(okio.ByteString.of(*payload)) == true) {
+                    lastFrameAt = now
+                    framesSent++
+                    if (framesSent == 1) updateNotification("Imagem da tela capturada e enviada ao navegador.")
+                }
             }
             frame.recycle()
             padded.recycle()

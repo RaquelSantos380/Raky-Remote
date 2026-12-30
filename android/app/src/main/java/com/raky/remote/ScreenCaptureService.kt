@@ -48,7 +48,8 @@ class ScreenCaptureService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
-            ACTION_ACCEPT_OFFER -> { startRelayCapture(); return START_STICKY }
+            ACTION_ACCEPT_OFFER -> { sendOfferReply(intent?.getStringExtra("offer"), "accepted"); startRelayCapture(); return START_STICKY }
+            ACTION_REJECT_OFFER -> { sendOfferReply(intent?.getStringExtra("offer"), "rejected"); return START_STICKY }
             ACTION_START -> {
                 permissionData = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra("resultData", Intent::class.java) else {
                     @Suppress("DEPRECATION") intent.getParcelableExtra("resultData")
@@ -69,6 +70,7 @@ class ScreenCaptureService : Service() {
         signaling = SupabaseRealtimeListener(onSignal = { signal ->
             when (signal.optString("type")) {
                 "offer" -> {
+                    sendOfferReply(signal.toString(), "received")
                     val open = Intent(this, MainActivity::class.java).setAction(ACTION_SHOW_OFFER)
                         .putExtra("offer", signal.toString())
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -78,6 +80,18 @@ class ScreenCaptureService : Service() {
             }
         }, onStatus = { updateNotification(it) })
         signaling?.start(accessToken!!)
+    }
+
+    private fun sendOfferReply(offerJson: String?, reply: String) {
+        if (offerJson.isNullOrBlank()) return
+        try {
+            val requestId = JSONObject(offerJson).optString("requestId")
+            if (requestId.isBlank()) return
+            signaling?.sendSignal(JSONObject()
+                .put("from", "android")
+                .put("type", reply)
+                .put("requestId", requestId))
+        } catch (_: Exception) { }
     }
 
     private fun startRelayCapture() {
@@ -212,6 +226,7 @@ class ScreenCaptureService : Service() {
     companion object {
         const val ACTION_START = "com.raky.remote.START_CAPTURE"
         const val ACTION_ACCEPT_OFFER = "com.raky.remote.ACCEPT_OFFER"
+        const val ACTION_REJECT_OFFER = "com.raky.remote.REJECT_OFFER"
         const val ACTION_SHOW_OFFER = "com.raky.remote.SHOW_OFFER"
         const val ACTION_STOP = "com.raky.remote.STOP_CAPTURE"
         private const val NOTIFICATION_ID = 410

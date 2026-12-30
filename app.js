@@ -102,12 +102,40 @@ function screenPoint(event){
  const left=rect.left+(rect.width-shownW)/2,top=rect.top+(rect.height-shownH)/2;
  return {x:Math.max(0,Math.min(1,(event.clientX-left)/shownW)),y:Math.max(0,Math.min(1,(event.clientY-top)/shownH))};
 }
+function updateExpandButton(){
+ const expanded=!!document.fullscreenElement||$('screen-container').classList.contains('is-expanded');
+ const button=$('expand-screen');
+ button.textContent=expanded?'⤢':'⛶';
+ button.setAttribute('aria-label',expanded?'Reduzir tela':'Expandir tela');
+ button.title=expanded?'Reduzir tela':'Expandir tela';
+}
+async function toggleScreenExpand(){
+ const container=$('screen-container');
+ try{
+  if(document.fullscreenElement){
+   await document.exitFullscreen();
+  }else if(container.requestFullscreen){
+   await container.requestFullscreen();
+  }else{
+   container.classList.toggle('is-expanded');
+   document.body.classList.toggle('screen-expanded',container.classList.contains('is-expanded'));
+  }
+ }catch(error){
+  container.classList.toggle('is-expanded');
+  document.body.classList.toggle('screen-expanded',container.classList.contains('is-expanded'));
+ }
+ updateExpandButton();
+}
+$('expand-screen').addEventListener('click',toggleScreenExpand);
+document.addEventListener('fullscreenchange',updateExpandButton);
 $('screen').addEventListener('pointerdown',e=>{
+ if(e.target.closest('#expand-screen'))return;
  if(!relaySocket||relaySocket.readyState!==WebSocket.OPEN)return;
  e.preventDefault();$('screen').setPointerCapture?.(e.pointerId);
  const p=screenPoint(e);sendControl({type:'control',action:'touch',touchAction:'down',x:p.x,y:p.y});
 });
 $('screen').addEventListener('pointerup',e=>{
+ if(e.target.closest('#expand-screen'))return;
  e.preventDefault();const p=screenPoint(e);sendControl({type:'control',action:'touch',touchAction:'up',x:p.x,y:p.y});
 });
 $('screen').addEventListener('pointercancel',()=>sendControl({type:'control',action:'touch',touchAction:'cancel'}));

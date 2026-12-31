@@ -97,10 +97,21 @@ function sendControl(payload){
  relaySocket.send(JSON.stringify(payload));
 }
 function screenPoint(event){
- const screen=$('screen'),rect=screen.getBoundingClientRect(),sw=screen.naturalWidth||rect.width,sh=screen.naturalHeight||rect.height;
+ const screen=$('screen'),container=$('screen-container'),rect=container.getBoundingClientRect();
+ const sw=screen.naturalWidth,sh=screen.naturalHeight;
+ if(!sw||!sh)return null;
  const scale=Math.min(rect.width/sw,rect.height/sh),shownW=sw*scale,shownH=sh*scale;
  const left=rect.left+(rect.width-shownW)/2,top=rect.top+(rect.height-shownH)/2;
- return {x:Math.max(0,Math.min(1,(event.clientX-left)/shownW)),y:Math.max(0,Math.min(1,(event.clientY-top)/shownH))};
+ const px=event.clientX-left,py=event.clientY-top;
+ if(px<0||py<0||px>shownW||py>shownH)return null;
+ return {x:px/shownW,y:py/shownH};
+}
+function sendText(){
+ const field=$('remote-text'),value=field.value;
+ if(!value)return notice('Digite o texto antes de enviar.');
+ sendControl({type:'control',action:'text',text:value});
+ notice('Texto enviado ao Android.');
+ field.value='';
 }
 function updateExpandButton(){
  const expanded=!!document.fullscreenElement||$('screen-container').classList.contains('is-expanded');
@@ -125,22 +136,28 @@ async function toggleScreenExpand(){
 }
 $('expand-screen').addEventListener('click',toggleScreenExpand);
 document.addEventListener('fullscreenchange',updateExpandButton);
-$('screen').addEventListener('pointerdown',e=>{
+const screenContainer=$('screen-container');
+screenContainer.addEventListener('pointerdown',e=>{
  if(e.target.closest('#expand-screen'))return;
  if(!relaySocket||relaySocket.readyState!==WebSocket.OPEN)return;
- e.preventDefault();$('screen').setPointerCapture?.(e.pointerId);
- const p=screenPoint(e);sendControl({type:'control',action:'touch',touchAction:'down',x:p.x,y:p.y});
+ const p=screenPoint(e);if(!p)return;
+ e.preventDefault();screenContainer.setPointerCapture?.(e.pointerId);
+ sendControl({type:'control',action:'touch',touchAction:'down',x:p.x,y:p.y});
 });
-$('screen').addEventListener('pointerup',e=>{
+screenContainer.addEventListener('pointerup',e=>{
  if(e.target.closest('#expand-screen'))return;
- e.preventDefault();const p=screenPoint(e);sendControl({type:'control',action:'touch',touchAction:'up',x:p.x,y:p.y});
+ if(!relaySocket||relaySocket.readyState!==WebSocket.OPEN)return;
+ const p=screenPoint(e);if(!p)return;
+ e.preventDefault();sendControl({type:'control',action:'touch',touchAction:'up',x:p.x,y:p.y});
 });
-$('screen').addEventListener('pointercancel',()=>sendControl({type:'control',action:'touch',touchAction:'cancel'}));
+screenContainer.addEventListener('pointercancel',()=>sendControl({type:'control',action:'touch',touchAction:'cancel'}));
 $('screen').addEventListener('contextmenu',e=>e.preventDefault());
 $('screen').addEventListener('wheel',e=>{e.preventDefault();if(Date.now()<scrollLockedUntil)return;scrollLockedUntil=Date.now()+1100;sendControl({type:'control',action:e.deltaY>0?'scroll_down':'scroll_up'});},{passive:false});
 $('start-remote').addEventListener('click',startRemote);
 $('stop-remote').addEventListener('click',stopRemote);
 $('remote-controls').querySelectorAll('[data-control]').forEach(b=>b.addEventListener('click',()=>{const action=b.dataset.control;if(action==='scroll_down'||action==='scroll_up'){if(Date.now()<scrollLockedUntil)return;scrollLockedUntil=Date.now()+1100;b.disabled=true;setTimeout(()=>{b.disabled=false;},1100);}sendControl({type:'control',action});}));
+$('send-remote-text').addEventListener('click',sendText);
+$('remote-text-form').addEventListener('submit',e=>{e.preventDefault();sendText();});
 $('freeze-frame').addEventListener('click',freezeFrame);
 $('resume-live').addEventListener('click',resumeLive);
 async function renderSession(session){const signedIn=!!session?.user&&mode!=='recovery';authPanel.hidden=signedIn;dashboard.hidden=!signedIn;$('auth-status').textContent=signedIn?'● Conta conectada':'● Não conectado';$('auth-status').className='status '+(signedIn?'online':'offline');activeUser=session?.user||null;if(signedIn){$('user-email').textContent=session.user.email||'Conta autenticada';await loadDevices(session.user);}else{await stopRemote();}}

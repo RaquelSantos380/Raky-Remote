@@ -1,6 +1,8 @@
 package com.raky.remote
 
 import android.accessibilityservice.AccessibilityService
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.util.DisplayMetrics
@@ -37,6 +39,7 @@ class RemoteAccessibilityService : AccessibilityService() {
                             }
                         }
                     }
+                    "text" -> service.pasteIntoFocusedField(json.optString("text"))
                     "back" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
                     "home" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
                     "scroll_up" -> service.swipe(0.5f, 0.78f, 0.5f, 0.28f)
@@ -44,6 +47,14 @@ class RemoteAccessibilityService : AccessibilityService() {
                 }
             }
         }
+    }
+
+    private fun pasteIntoFocusedField(text: String) {
+        if (text.isEmpty()) return
+        val target = rootInActiveWindow?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT) ?: return
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Raky Remote", text))
+        target.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_PASTE)
     }
 
     private fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, duration: Long = 260L) {

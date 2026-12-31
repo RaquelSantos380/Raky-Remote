@@ -68,6 +68,7 @@ async function startRemote(){
      lastFrameUrl=url;screen.src=url;$('placeholder').hidden=true;
      clearRemoteTimers();
      $('remote-controls').hidden=false;
+     $('remote-text-form').hidden=false;
      notice('Tela do Android ao vivo.');
     }
    };
@@ -96,15 +97,15 @@ function sendControl(payload){
  if(!relaySocket||relaySocket.readyState!==WebSocket.OPEN)return notice('O controle ainda não está conectado.');
  relaySocket.send(JSON.stringify(payload));
 }
-function screenPoint(event){
+function screenPoint(event,clampOutside=false){
  const screen=$('screen'),container=$('screen-container'),rect=container.getBoundingClientRect();
  const sw=screen.naturalWidth,sh=screen.naturalHeight;
  if(!sw||!sh)return null;
  const scale=Math.min(rect.width/sw,rect.height/sh),shownW=sw*scale,shownH=sh*scale;
  const left=rect.left+(rect.width-shownW)/2,top=rect.top+(rect.height-shownH)/2;
  const px=event.clientX-left,py=event.clientY-top;
- if(px<0||py<0||px>shownW||py>shownH)return null;
- return {x:px/shownW,y:py/shownH};
+ if(!clampOutside&&(px<0||py<0||px>shownW||py>shownH))return null;
+ return {x:Math.max(0,Math.min(1,px/shownW)),y:Math.max(0,Math.min(1,py/shownH))};
 }
 function sendText(){
  const field=$('remote-text'),value=field.value;
@@ -147,7 +148,7 @@ screenContainer.addEventListener('pointerdown',e=>{
 screenContainer.addEventListener('pointerup',e=>{
  if(e.target.closest('#expand-screen'))return;
  if(!relaySocket||relaySocket.readyState!==WebSocket.OPEN)return;
- const p=screenPoint(e);if(!p)return;
+ const p=screenPoint(e,true);if(!p)return;
  e.preventDefault();sendControl({type:'control',action:'touch',touchAction:'up',x:p.x,y:p.y});
 });
 screenContainer.addEventListener('pointercancel',()=>sendControl({type:'control',action:'touch',touchAction:'cancel'}));

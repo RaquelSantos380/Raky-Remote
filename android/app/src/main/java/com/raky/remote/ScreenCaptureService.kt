@@ -29,6 +29,7 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.Executors
 
 class ScreenCaptureService : Service() {
     private var permissionData: Intent? = null
@@ -43,6 +44,8 @@ class ScreenCaptureService : Service() {
     private var captureThread: HandlerThread? = null
     private var captureHandler: Handler? = null
     private val relayHandler = Handler(android.os.Looper.getMainLooper())
+    private val authRefreshExecutor = Executors.newSingleThreadExecutor()
+    private var authRefreshTask: Runnable? = null
     @Volatile private var relayReconnectAllowed = false
     private var relayReconnectTask: Runnable? = null
     private val connected = AtomicBoolean(false)
@@ -64,6 +67,7 @@ class ScreenCaptureService : Service() {
                 startForeground(NOTIFICATION_ID, buildNotification("Aguardando solicitação de conexão no site."))
                 if (permissionData == null || accessToken.isNullOrBlank()) { stopSelf(); return START_NOT_STICKY }
                 startSignaling()
+                scheduleAuthRefresh()
             }
         }
         return START_STICKY
@@ -78,12 +82,52 @@ class ScreenCaptureService : Service() {
                     val open = Intent(this, MainActivity::class.java).setAction(ACTION_SHOW_OFFER)
                         .putExtra("offer", signal.toString())
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    try { startActivity(open) } catch (_: Exception) { updateNotification("Solicitação recebida. Abra o Raky Remote para aceitar.") }
+                    showOfferNotification(signal.toString())
+                    try { startActivity(open) } catch (_: Exception) { updateNotification("Solicitação recebida. Toque na notificação para abrir e aceitar.") }
                 }
                 "hangup" -> disconnectRelay()
             }
         }, onStatus = { updateNotification(it) })
         signaling?.start(accessToken!!)
+    }
+
+    private fun scheduleAuthRefresh() {
+        authRefreshTask?.let { relayHandler.removeCallbacks(it) }
+        val task = Runnable {
+            val refresh = refreshToken
+            if (refresh.isNullOrBlank()) {
+                updateNotification("Sessão sem token de renovação. Abra o app e entre novamente.")
+            } else {
+                authRefreshExecutor.execute {
+                    try {
+                        val auth = SupabaseRemote.refresh(refresh)
+                        accessToken = auth.accessToken
+                        refreshToken = auth.refreshToken
+                        SecureTokenStore(this).save(auth.refreshToken)
+                        signaling?.updateAccessToken(auth.accessToken)
+                        updateNotification("Sessão renovada. Sinalização segura ativa.")
+                    } catch (e: Exception) {
+                        updateNotification("Falha ao renovar sessão: " + (e.message ?: "erro desconhecido") + ". Abra o app para entrar novamente.")
+                    }
+                }
+            }
+            if (signaling != null) scheduleAuthRefresh()
+        }
+        authRefreshTask = task
+        relayHandler.postDelayed(task, 45 * 60 * 1000L)
+    }
+
+    private fun showOfferNotification(offerJson: String) {
+        val openIntent = Intent(this, MainActivity::class.java).setAction(ACTION_SHOW_OFFER)
+            .putExtra("offer", offerJson).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val pending = PendingIntent.getActivity(this, 411, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, "raky_capture") else {
+            @Suppress("DEPRECATION") Notification.Builder(this)
+        }
+        val notification = builder.setContentTitle("Raky Remote — solicitação recebida")
+            .setContentText("Toque para revisar e aceitar ou recusar.")
+            .setSmallIcon(android.R.drawable.ic_menu_view).setContentIntent(pending).setAutoCancel(true).build()
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID + 1, notification)
     }
 
     private fun sendOfferReply(offerJson: String?, reply: String) {
@@ -269,8 +313,10 @@ class ScreenCaptureService : Service() {
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, "raky_capture") else {
             @Suppress("DEPRECATION") Notification.Builder(this)
         }
+        val openIntent = PendingIntent.getActivity(this, 410, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return builder.setContentTitle("Raky Remote ativo").setContentText(message).setSmallIcon(android.R.drawable.ic_menu_view)
-            .setOngoing(true).addAction(android.R.drawable.ic_media_pause, "Parar", stopIntent).build()
+            .setContentIntent(openIntent).setOngoing(true).addAction(android.R.drawable.ic_media_pause, "Parar", stopIntent).build()
     }
     private fun updateNotification(message: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) getSystemService(NotificationManager::class.java)
@@ -281,6 +327,9 @@ class ScreenCaptureService : Service() {
         signaling?.shutdown()
         signaling = null
         permissionData = null
+        authRefreshTask?.let { relayHandler.removeCallbacks(it) }
+        authRefreshTask = null
+        authRefreshExecutor.shutdownNow()
         relayHandler.removeCallbacksAndMessages(null)
         client.dispatcher.executorService.shutdown()
         client.connectionPool.evictAll()

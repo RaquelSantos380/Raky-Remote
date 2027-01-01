@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
@@ -55,7 +56,7 @@ class ScreenCaptureService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
-            ACTION_ACCEPT_OFFER -> { sendOfferReply(intent?.getStringExtra("offer"), "accepted"); startRelayCapture(); return START_STICKY }
+            ACTION_ACCEPT_OFFER -> { startForegroundCompat("Solicitação aceita. Preparando captura e relay..."); sendOfferReply(intent?.getStringExtra("offer"), "accepted"); sendDiagnostic("offer_accept", "OFFER_ACCEPTED", "Solicitação aceita no Android."); startRelayCapture(); return START_STICKY }
             ACTION_REJECT_OFFER -> { sendOfferReply(intent?.getStringExtra("offer"), "rejected"); return START_STICKY }
             ACTION_START -> {
                 permissionData = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra("resultData", Intent::class.java) else {
@@ -64,13 +65,50 @@ class ScreenCaptureService : Service() {
                 accessToken = intent.getStringExtra("accessToken")
                 refreshToken = intent.getStringExtra("refreshToken")
                 createNotificationChannel()
-                startForeground(NOTIFICATION_ID, buildNotification("Aguardando solicitação de conexão no site."))
-                if (permissionData == null || accessToken.isNullOrBlank()) { stopSelf(); return START_NOT_STICKY }
+                if (permissionData == null || accessToken.isNullOrBlank()) {
+                    startForegroundCompat("Falha: autorização/token ausente.")
+                    sendDiagnostic("service_start", "CAPTURE_AUTH_MISSING", "ACTION_START chegou sem token ou autorização MediaProjection.")
+                    stopSelf(); return START_NOT_STICKY
+                }
+                startForegroundCompat("Autorização salva. Conectando presença e sinalização...")
                 startSignaling()
+                connectRelay(accessToken!!)
                 scheduleAuthRefresh()
+                schedulePresenceHeartbeat()
             }
         }
         return START_STICKY
+    }
+
+    private fun startForegroundCompat(message: String) {
+        createNotificationChannel()
+        val notification = buildNotification(message)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        else startForeground(NOTIFICATION_ID, notification)
+    }
+
+    private fun sendDeviceStatus() {
+        if (connected.get()) relay?.send(JSONObject().put("type", "device_status")
+            .put("capture", projection != null && virtualDisplay != null)
+            .put("accessibility", RemoteAccessibilityService.isConnected()).toString())
+    }
+
+    private fun sendDiagnostic(stage: String, code: String, message: String) {
+        relay?.send(JSONObject().put("type", "diagnostic").put("stage", stage)
+            .put("code", code).put("message", message.take(500)).toString())
+        updateNotification(code + ": " + message)
+    }
+
+    private fun schedulePresenceHeartbeat() {
+        val heartbeat = object : Runnable {
+            override fun run() {
+                if (accessToken.isNullOrBlank()) return
+                if (relay == null) connectRelay(accessToken!!)
+                sendDeviceStatus()
+                relayHandler.postDelayed(this, 15000L)
+            }
+        }
+        relayHandler.postDelayed(heartbeat, 15000L)
     }
 
     private fun startSignaling() {
@@ -155,7 +193,7 @@ class ScreenCaptureService : Service() {
         framesSent = 0
         lastFrameAt = 0L
         val data = permissionData
-        if (data == null) { updateNotification("Autorize novamente a captura da tela."); return }
+        if (data == null) { sendDiagnostic("media_projection", "MEDIA_PROJECTION_TOKEN_MISSING", "O Android não tem o token de autorização. Abra o app e autorize a captura novamente."); return }
         try {
             val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = manager.getMediaProjection(android.app.Activity.RESULT_OK, data)
@@ -175,10 +213,12 @@ class ScreenCaptureService : Service() {
             virtualDisplay = projection!!.createVirtualDisplay(
                 "RakyRemoteScreen", width, height, metrics.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, imageReader!!.surface, null, captureHandler
-            )
+            ) ?: throw IllegalStateException("createVirtualDisplay retornou null")
+            sendDeviceStatus()
+            sendDiagnostic("media_projection", "CAPTURE_PIPELINE_READY", "MediaProjection e VirtualDisplay iniciados; aguardando primeiro quadro.")
             connectRelay(token)
         } catch (e: Exception) {
-            updateNotification("Falha ao iniciar captura: " + (e.message ?: "erro"))
+            sendDiagnostic("media_projection", "MEDIA_PROJECTION_START_FAILED", e.javaClass.simpleName + ": " + (e.message ?: "erro sem mensagem"))
             stopRelayCapture()
         }
     }
@@ -205,11 +245,11 @@ class ScreenCaptureService : Service() {
                     when (msg.optString("type")) {
                         "ready" -> {
                             connected.set(true)
-                            webSocket.send(JSONObject().put("type", "device_status").put("capture", projection != null)
-                                .put("accessibility", RemoteAccessibilityService.isConnected()).toString())
+                            sendDeviceStatus()
+                            sendDiagnostic("relay", "RELAY_AUTHENTICATED", "Relay autenticado; versão " + com.raky.remote.BuildConfig.VERSION_NAME + ". Aguardando quadros.")
                             updateNotification("Relay conectado. Verificando captura da tela...")
                             Handler(mainLooper).postDelayed({
-                                if (connected.get() && framesSent == 0) updateNotification("Relay conectado, mas nenhum quadro de imagem foi enviado. Tente autorizar a captura novamente.")
+                                if (connected.get() && framesSent == 0) sendDiagnostic("image_reader", "NO_FIRST_FRAME", "Relay conectado, mas o ImageReader não entregou nenhum quadro em 8 segundos. Verifique se o VirtualDisplay continua ativo.")
                             }, 8000)
                         }
                         "control" -> RemoteAccessibilityService.handleRemoteCommand(msg)
@@ -220,13 +260,13 @@ class ScreenCaptureService : Service() {
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 connected.set(false)
                 if (relay === webSocket) relay = null
-                updateNotification("Falha no relay: " + (t.message ?: "rede indisponível"))
+                sendDiagnostic("relay_connect", "RELAY_SOCKET_FAILED", t.javaClass.simpleName + ": " + (t.message ?: "rede indisponível") + (response?.let { " (HTTP " + it.code + ")" } ?: ""))
                 scheduleRelayReconnect(token)
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 connected.set(false)
                 if (relay === webSocket) relay = null
-                updateNotification("Canal de transmissão encerrado.")
+                sendDiagnostic("relay_socket", "RELAY_SOCKET_CLOSED", "WebSocket encerrado (" + code + "): " + reason)
                 scheduleRelayReconnect(token)
             }
         })
@@ -285,7 +325,8 @@ class ScreenCaptureService : Service() {
             frame.recycle()
             padded.recycle()
             bytes.close()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            sendDiagnostic("frame_encode", "FRAME_ENCODE_FAILED", e.javaClass.simpleName + ": " + (e.message ?: "falha ao converter imagem"))
         } finally { image.close() }
     }
 

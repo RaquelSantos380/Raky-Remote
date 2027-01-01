@@ -32,8 +32,10 @@ const server = http.createServer(async (req, res) => {
       if (!token) throw new Error("Sessão ausente");
       const uid = await identify(token);
       const current = presence.get(uid) || { online: false, version: "não informado", capture: false, accessibility: false };
+      const stale = current.online && (!current.seenAt || Date.now() - Date.parse(current.seenAt) > 45000);
+      const safe = stale ? { ...current, online: false, capture: false, diagnostic: current.diagnostic || { stage: "heartbeat", code: "HEARTBEAT_TIMEOUT", message: "O Android não envia heartbeat há mais de 45 segundos." } } : current;
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-      return res.end(JSON.stringify(current));
+      return res.end(JSON.stringify(safe));
     } catch (error) {
       res.writeHead(401, { "content-type": "application/json", "cache-control": "no-store" });
       return res.end(JSON.stringify({ online: false, code: "PRESENCE_AUTH_FAILED", message: error.message || "Não autorizado" }));

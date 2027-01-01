@@ -65,7 +65,7 @@ async function startRemote(){
      const frame=new Blob([event.data],{type:'image/jpeg'});
      const url=URL.createObjectURL(frame),screen=$('screen');
      if(lastFrameUrl)URL.revokeObjectURL(lastFrameUrl);
-     lastFrameUrl=url;screen.src=url;$('placeholder').hidden=true;
+     lastFrameUrl=url;screen.src=url;$('placeholder').hidden=true;lastFrameAt=Date.now();frameCount++;updateFrameHealth();
      clearRemoteTimers();
      $('remote-controls').hidden=false;
      $('remote-text-form').hidden=false;
@@ -90,7 +90,7 @@ async function stopRemote(){
  if(channel){try{await channel.send({type:'broadcast',event:'signal',payload:{from:'web',type:'hangup'}});}catch{}}
  if(relaySocket){try{relaySocket.close(1000,'user disconnected');}catch{}relaySocket=null;}
  if(channel){try{await supabase.removeChannel(channel);}catch{}channel=null;}
- if(lastFrameUrl){URL.revokeObjectURL(lastFrameUrl);lastFrameUrl=null;}
+ if(lastFrameUrl){URL.revokeObjectURL(lastFrameUrl);lastFrameUrl=null;}lastFrameAt=0;frameCount=0;updateFrameHealth();
  $('remote-controls').hidden=true;$('remote-text-form').hidden=true;$('screen').removeAttribute('src');$('placeholder').hidden=false;notice('Desconectado.');
 }
 function sendControl(payload){

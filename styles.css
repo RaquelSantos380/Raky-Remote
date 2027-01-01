@@ -34,3 +34,9 @@ img#screen{width:100%;height:100%;object-fit:contain;display:block}
 @media(max-width:420px){.remote-keyboard{padding:8px 5px}.key-row{gap:3px}.key-row button{padding:12px 1px;font-size:13px}}
 
 .action-log{margin-top:14px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#0d1a13}.action-log strong{font-size:13px}.action-log ol{margin:8px 0 0;padding-left:20px;color:var(--muted);font-size:12px}.action-log li{padding:3px 0;overflow-wrap:anywhere}
+
+
+/* Android live presence and diagnostic panel */
+#device-online-badge{display:inline-flex;align-items:center;margin:8px 0;padding:7px 12px;border-radius:999px;font-size:.78rem;font-weight:800;letter-spacing:.04em}
+#device-presence,#device-diagnostic{overflow-wrap:anywhere;word-break:break-word;line-height:1.5}
+#device-diagnostic{padding:10px 12px;border-radius:12px;background:#f1f5f2;color:#244b37;border:1px solid #dce8df}

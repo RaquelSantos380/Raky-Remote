@@ -145,7 +145,9 @@ class ScreenCaptureService : Service() {
         val request = Request.Builder().url(RELAY_URL).build()
         val socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                webSocket.send(JSONObject().put("type", "auth").put("role", "android").put("token", token).toString())
+                webSocket.send(JSONObject().put("type", "auth").put("role", "android").put("token", token)
+                    .put("version", BuildConfig.VERSION_NAME).put("capture", projection != null)
+                    .put("accessibility", RemoteAccessibilityService.isConnected()).toString())
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 try {
@@ -153,6 +155,8 @@ class ScreenCaptureService : Service() {
                     when (msg.optString("type")) {
                         "ready" -> {
                             connected.set(true)
+                            webSocket.send(JSONObject().put("type", "device_status").put("capture", projection != null)
+                                .put("accessibility", RemoteAccessibilityService.isConnected()).toString())
                             updateNotification("Relay conectado. Verificando captura da tela...")
                             Handler(mainLooper).postDelayed({
                                 if (connected.get() && framesSent == 0) updateNotification("Relay conectado, mas nenhum quadro de imagem foi enviado. Tente autorizar a captura novamente.")
@@ -221,7 +225,11 @@ class ScreenCaptureService : Service() {
                 if (relay?.send(okio.ByteString.of(*payload)) == true) {
                     lastFrameAt = now
                     framesSent++
-                    if (framesSent == 1) updateNotification("Imagem da tela capturada e enviada ao navegador.")
+                    if (framesSent == 1) {
+                        relay?.send(JSONObject().put("type", "device_status").put("capture", true)
+                            .put("accessibility", RemoteAccessibilityService.isConnected()).toString())
+                        updateNotification("Imagem da tela capturada e enviada ao navegador.")
+                    }
                 }
             }
             frame.recycle()

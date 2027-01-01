@@ -20,6 +20,8 @@ class RemoteAccessibilityService : AccessibilityService() {
         @Volatile private var instance: RemoteAccessibilityService? = null
         private var touchStart: Pair<Float, Float>? = null
 
+        fun isConnected(): Boolean = instance != null
+
         fun handleRemoteCommand(json: JSONObject) {
             val service = instance ?: return
             when (json.optString("type")) {

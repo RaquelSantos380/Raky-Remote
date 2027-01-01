@@ -32,3 +32,5 @@ img#screen{width:100%;height:100%;object-fit:contain;display:block}
 .key-row.bottom .enter{background:var(--green);color:#10251b}
 .remote-keyboard .hint{margin:2px 0 0;text-align:center}
 @media(max-width:420px){.remote-keyboard{padding:8px 5px}.key-row{gap:3px}.key-row button{padding:12px 1px;font-size:13px}}
+
+.action-log{margin-top:14px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#0d1a13}.action-log strong{font-size:13px}.action-log ol{margin:8px 0 0;padding-left:20px;color:var(--muted);font-size:12px}.action-log li{padding:3px 0;overflow-wrap:anywhere}

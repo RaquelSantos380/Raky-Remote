@@ -6,6 +6,7 @@ let mode='login', channel=null, activeUser=null, relaySocket=null, lastFrameUrl=
 const RELAY_URL='wss://raky-remote-relay.onrender.com/relay';
 function message(text,error=false){authMessage.textContent=text;authMessage.classList.toggle('error',error);}
 function notice(text){$('remote-status').textContent=text;}
+function logAction(text){const list=$('action-log');if(!list)return;const item=document.createElement('li');item.textContent=new Date().toLocaleTimeString('pt-BR')+' — '+text;list.prepend(item);while(list.children.length>30)list.lastElementChild.remove();}
 function updateFrameHealth(){const age=lastFrameAt?Math.max(0,Math.round((Date.now()-lastFrameAt)/1000)):null;const el=$('frame-health');if(!el)return;if(!relaySocket||relaySocket.readyState!==WebSocket.OPEN){el.textContent='Imagem: desconectada';el.dataset.state='offline';return;}if(!lastFrameAt){el.textContent='Imagem: aguardando primeiro quadro…';el.dataset.state='waiting';return;}if(age>3){el.textContent='Imagem desatualizada há '+age+' s — não capture nem role ainda.';el.dataset.state='stale';return;}el.textContent=(holdFrame?'Quadro congelado para conferência':'Imagem ao vivo e atualizada')+' · '+frameCount+' quadros recebidos'+(age>0?' · há '+age+' s':'');el.dataset.state=holdFrame?'held':'live';}
 setInterval(updateFrameHealth,1000);
 function freezeFrame(){if(!lastFrameUrl)return;holdFrame=true;heldFrameUrl=lastFrameUrl;$('screen').src=heldFrameUrl;$('freeze-frame').disabled=true;$('resume-live').disabled=false;updateFrameHealth();}
@@ -38,6 +39,7 @@ function handleAndroidSignal(signal){
 }
 async function startRemote(){
  if(!activeUser)return;
+ logAction('Raquel solicitou conexão com o Android.');
  try{
   await stopRemote();
   activeRequestId=crypto.randomUUID();
@@ -87,6 +89,7 @@ async function startRemote(){
  }catch(e){notice('Não conectou: '+e.message);await stopRemote();}
 }
 async function stopRemote(){
+ if(relaySocket||channel)logAction('Controle desconectado pelo painel.');
  clearRemoteTimers();activeRequestId=null;androidReceived=false;androidAccepted=false;
  if(channel){try{await channel.send({type:'broadcast',event:'signal',payload:{from:'web',type:'hangup'}});}catch{}}
  if(relaySocket){try{relaySocket.close(1000,'user disconnected');}catch{}relaySocket=null;}
@@ -113,6 +116,7 @@ function sendText(){
  if(!value)return notice('Digite o texto antes de enviar.');
  if(!relaySocket||relaySocket.readyState!==WebSocket.OPEN)return notice('Conecte e aceite a transmissão antes de enviar texto.');
  sendControl({type:'control',action:'text',text:value});
+ logAction('Texto enviado ao campo focado ('+value.length+' caracteres).');
  notice('Comando de digitação enviado. Confira o campo focado no Android.');
  field.value='';
 }
@@ -169,6 +173,7 @@ $('remote-keyboard').querySelectorAll('[data-key]').forEach(button=>button.addEv
  const key=button.dataset.key;
  if(!relaySocket||relaySocket.readyState!==WebSocket.OPEN)return notice('Conecte o Android antes de usar o teclado.');
  sendControl({type:'control',action:'key',key});
+ logAction('Tecla enviada: '+key+'.');
 }));
 $('remote-text-form').addEventListener('submit',e=>{e.preventDefault();sendText();});
 $('freeze-frame').addEventListener('click',freezeFrame);

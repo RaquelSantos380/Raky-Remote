@@ -107,9 +107,12 @@ wss.on("connection", ws => {
     if (room) {
       room.delete(ws);
       if (ws.role === "android") {
-        const offline = { online: false, seenAt: new Date().toISOString(), version: ws.deviceInfo?.version || "desconhecida", capture: false, accessibility: ws.deviceInfo?.accessibility || false, diagnostic: ws.deviceInfo?.diagnostic || null };
-        presence.set(roomKey, offline);
-        for (const peer of room) if (peer.role === "web" && peer.readyState === WebSocket.OPEN) peer.send(JSON.stringify({ type: "device_status", ...offline }));
+        const replacementOnline = [...room].some(peer => peer.role === "android" && peer.readyState === WebSocket.OPEN);
+        if (!replacementOnline) {
+          const offline = { online: false, seenAt: new Date().toISOString(), version: ws.deviceInfo?.version || "desconhecida", capture: false, accessibility: ws.deviceInfo?.accessibility || false, diagnostic: ws.deviceInfo?.diagnostic || null };
+          presence.set(roomKey, offline);
+          for (const peer of room) if (peer.role === "web" && peer.readyState === WebSocket.OPEN) peer.send(JSON.stringify({ type: "device_status", ...offline }));
+        }
       }
       if (!room.size) rooms.delete(roomKey);
     }

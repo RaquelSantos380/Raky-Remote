@@ -59,7 +59,7 @@ async function startRemote(){
    relaySocket.onmessage=event=>{
     if(typeof event.data==='string'){
      const msg=JSON.parse(event.data);
-     if(msg.type==='ready'){clearTimeout(timeout);resolve();}
+     if(msg.type==='ready'){clearTimeout(timeout);$('remote-text-form').hidden=false;notice('Canal seguro conectado. Aguardando o Android aceitar a transmissão...');resolve();}
      else if(msg.type==='error')notice('Relay: '+(msg.message||'erro'));
     }else if(event.data instanceof ArrayBuffer){
      const frame=new Blob([event.data],{type:'image/jpeg'});
@@ -91,7 +91,7 @@ async function stopRemote(){
  if(relaySocket){try{relaySocket.close(1000,'user disconnected');}catch{}relaySocket=null;}
  if(channel){try{await supabase.removeChannel(channel);}catch{}channel=null;}
  if(lastFrameUrl){URL.revokeObjectURL(lastFrameUrl);lastFrameUrl=null;}
- $('remote-controls').hidden=true;$('screen').removeAttribute('src');$('placeholder').hidden=false;notice('Desconectado.');
+ $('remote-controls').hidden=true;$('remote-text-form').hidden=true;$('screen').removeAttribute('src');$('placeholder').hidden=false;notice('Desconectado.');
 }
 function sendControl(payload){
  if(!relaySocket||relaySocket.readyState!==WebSocket.OPEN)return notice('O controle ainda não está conectado.');
@@ -110,8 +110,9 @@ function screenPoint(event,clampOutside=false){
 function sendText(){
  const field=$('remote-text'),value=field.value;
  if(!value)return notice('Digite o texto antes de enviar.');
+ if(!relaySocket||relaySocket.readyState!==WebSocket.OPEN)return notice('Conecte e aceite a transmissão antes de enviar texto.');
  sendControl({type:'control',action:'text',text:value});
- notice('Texto enviado ao Android.');
+ notice('Comando de digitação enviado. Confira o campo focado no Android.');
  field.value='';
 }
 function updateExpandButton(){

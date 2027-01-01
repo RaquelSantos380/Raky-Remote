@@ -42,6 +42,9 @@ class ScreenCaptureService : Service() {
     private var imageReader: ImageReader? = null
     private var captureThread: HandlerThread? = null
     private var captureHandler: Handler? = null
+    private val relayHandler = Handler(android.os.Looper.getMainLooper())
+    @Volatile private var relayReconnectAllowed = false
+    private var relayReconnectTask: Runnable? = null
     private val connected = AtomicBoolean(false)
     @Volatile private var lastFrameAt = 0L
     @Volatile private var framesSent = 0
@@ -77,7 +80,7 @@ class ScreenCaptureService : Service() {
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     try { startActivity(open) } catch (_: Exception) { updateNotification("Solicitação recebida. Abra o Raky Remote para aceitar.") }
                 }
-                "hangup" -> stopRelayCapture()
+                "hangup" -> disconnectRelay()
             }
         }, onStatus = { updateNotification(it) })
         signaling?.start(accessToken!!)
@@ -96,11 +99,19 @@ class ScreenCaptureService : Service() {
     }
 
     private fun startRelayCapture() {
-        framesSent = 0
-        if (connected.get()) { updateNotification("Transmissão já está ativa."); return }
-        val data = permissionData
         val token = accessToken
-        if (data == null || token.isNullOrBlank()) { updateNotification("Autorize novamente a captura da tela."); return }
+        if (token.isNullOrBlank()) { updateNotification("Entre novamente na conta para transmitir."); return }
+        relayReconnectAllowed = true
+        relayReconnectTask?.let { relayHandler.removeCallbacks(it) }
+        if (projection != null && virtualDisplay != null && imageReader != null) {
+            updateNotification("Retomando o relay sem reiniciar a captura autorizada...")
+            connectRelay(token)
+            return
+        }
+        framesSent = 0
+        lastFrameAt = 0L
+        val data = permissionData
+        if (data == null) { updateNotification("Autorize novamente a captura da tela."); return }
         try {
             val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = manager.getMediaProjection(android.app.Activity.RESULT_OK, data)
@@ -129,9 +140,10 @@ class ScreenCaptureService : Service() {
     }
 
     private fun connectRelay(token: String) {
+        if (relay != null) return
         updateNotification("Conectando ao canal seguro de vídeo...")
         val request = Request.Builder().url(RELAY_URL).build()
-        relay = client.newWebSocket(request, object : WebSocketListener() {
+        val socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 webSocket.send(JSONObject().put("type", "auth").put("role", "android").put("token", token).toString())
             }
@@ -152,12 +164,40 @@ class ScreenCaptureService : Service() {
                 } catch (_: Exception) {}
             }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                connected.set(false); updateNotification("Falha no relay: " + (t.message ?: "rede indisponível"))
+                connected.set(false)
+                if (relay === webSocket) relay = null
+                updateNotification("Falha no relay: " + (t.message ?: "rede indisponível"))
+                scheduleRelayReconnect(token)
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                connected.set(false); updateNotification("Canal de transmissão encerrado.")
+                connected.set(false)
+                if (relay === webSocket) relay = null
+                updateNotification("Canal de transmissão encerrado.")
+                scheduleRelayReconnect(token)
             }
         })
+        relay = socket
+    }
+
+    private fun scheduleRelayReconnect(token: String) {
+        if (!relayReconnectAllowed || projection == null) return
+        relayReconnectTask?.let { relayHandler.removeCallbacks(it) }
+        val retry = Runnable {
+            if (relayReconnectAllowed && projection != null && relay == null) connectRelay(token)
+        }
+        relayReconnectTask = retry
+        relayHandler.postDelayed(retry, 3000)
+    }
+
+    private fun disconnectRelay() {
+        relayReconnectAllowed = false
+        relayReconnectTask?.let { relayHandler.removeCallbacks(it) }
+        relayReconnectTask = null
+        connected.set(false)
+        val old = relay
+        relay = null
+        try { old?.close(1000, "web session ended") } catch (_: Exception) {}
+        updateNotification("Captura autorizada mantida. Aguardando nova conexão do site.")
     }
 
     private fun encodeAndSend(reader: ImageReader) {
@@ -192,6 +232,9 @@ class ScreenCaptureService : Service() {
     }
 
     private fun stopRelayCapture() {
+        relayReconnectAllowed = false
+        relayReconnectTask?.let { relayHandler.removeCallbacks(it) }
+        relayReconnectTask = null
         connected.set(false)
         try { relay?.close(1000, "capture stopped") } catch (_: Exception) {}
         relay = null
@@ -230,6 +273,7 @@ class ScreenCaptureService : Service() {
         signaling?.shutdown()
         signaling = null
         permissionData = null
+        relayHandler.removeCallbacksAndMessages(null)
         client.dispatcher.executorService.shutdown()
         client.connectionPool.evictAll()
         super.onDestroy()

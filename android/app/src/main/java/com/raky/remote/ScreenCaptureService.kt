@@ -189,9 +189,15 @@ class ScreenCaptureService : Service() {
         val request = Request.Builder().url(RELAY_URL).build()
         val socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                webSocket.send(JSONObject().put("type", "auth").put("role", "android").put("token", token)
-                    .put("version", BuildConfig.VERSION_NAME).put("capture", projection != null)
-                    .put("accessibility", RemoteAccessibilityService.isConnected()).toString())
+                val authMessage = JSONObject().apply {
+                    put("type", "auth")
+                    put("role", "android")
+                    put("token", token)
+                    put("version", com.raky.remote.BuildConfig.VERSION_NAME)
+                    put("capture", projection != null)
+                    put("accessibility", RemoteAccessibilityService.isConnected())
+                }
+                webSocket.send(authMessage.toString())
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 try {

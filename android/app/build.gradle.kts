@@ -5,6 +5,9 @@ plugins {
 android {
     namespace = "com.raky.remote"
     compileSdk = 35
+    buildFeatures {
+        buildConfig = true
+    }
     defaultConfig {
         applicationId = "com.raky.remote"
         minSdk = 26

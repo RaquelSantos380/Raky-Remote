@@ -74,6 +74,7 @@ function handleAndroidSignal(signal){
 }
 async function startRemote(){
  if(!activeUser)return;
+ lastAndroidDiagnostic=null;
  logAction('Raquel solicitou conexão com o Android.');
  try{
   await stopRemote();

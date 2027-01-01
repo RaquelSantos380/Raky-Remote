@@ -17,3 +17,5 @@ img#screen{width:100%;height:100%;object-fit:contain;display:block}
 
 /* Campo de digitação remota */
 .remote-text-form{margin-top:12px}.remote-text-form label{margin:0 0 7px}.remote-text-row{display:flex;gap:10px}.remote-text-row input{flex:1;min-width:0}.remote-text-row button{flex-shrink:0}@media(max-width:420px){.remote-text-row{flex-direction:column}.remote-text-row button{width:100%}}
+
+.version{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:5px 9px;white-space:nowrap}.top{flex-wrap:wrap}

@@ -2,10 +2,45 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.121.0';
 const supabase = createClient('https://wgtckgkblzkafifdyqng.supabase.co', 'sb_publishable_fmR6JrUZI-nZgmqx5v_Niw_5zXqYRRs', { auth: { autoRefreshToken:true, persistSession:true, detectSessionInUrl:true } });
 const $ = id => document.getElementById(id);
 const authPanel=$('auth-panel'), dashboard=$('dashboard'), authMessage=$('auth-message');
-let mode='login', channel=null, activeUser=null, relaySocket=null, lastFrameUrl=null, heldFrameUrl=null, holdFrame=false, lastFrameAt=0, frameCount=0, scrollLockedUntil=0, requestTimer=null, frameTimer=null, activeRequestId=null, androidReceived=false, androidAccepted=false;
+let mode='login', channel=null, activeUser=null, relaySocket=null, lastFrameUrl=null, heldFrameUrl=null, holdFrame=false, lastFrameAt=0, frameCount=0, scrollLockedUntil=0, requestTimer=null, frameTimer=null, activeRequestId=null, androidReceived=false, androidAccepted=false, presenceInterval=null, lastAndroidDiagnostic=null;
 const RELAY_URL='wss://raky-remote-relay.onrender.com/relay';
+const RELAY_HTTP='https://raky-remote-relay.onrender.com';
 function message(text,error=false){authMessage.textContent=text;authMessage.classList.toggle('error',error);}
 function notice(text){$('remote-status').textContent=text;}
+function paintPresence(p){
+ const badge=$('device-online-badge'),info=$('device-presence'),diag=$('device-diagnostic');
+ if(!badge||!info||!diag)return;
+ const online=!!p?.online;
+ badge.textContent=online?'● ONLINE':'● OFFLINE';
+ badge.className='status '+(online?'online':'offline');
+ const version=p?.version||'não informado';
+ const access=p?.accessibility?'ATIVA':'DESATIVADA';
+ const capture=p?.capture?'ATIVA':'INATIVA';
+ const seen=p?.seenAt?new Date(p.seenAt).toLocaleTimeString('pt-BR'):'sem heartbeat';
+ info.textContent='APK: '+version+' · Acessibilidade: '+access+' · Captura: '+capture+' · Último heartbeat: '+seen;
+ if(p?.diagnostic){lastAndroidDiagnostic=p.diagnostic;diag.textContent='Diagnóstico ['+p.diagnostic.code+'] etapa '+p.diagnostic.stage+': '+p.diagnostic.message;}
+ else if(online)diag.textContent='Diagnóstico: serviço Android conectado; nenhum erro reportado.';
+ else diag.textContent='Diagnóstico: aparelho sem conexão ativa com o relay.';
+}
+async function refreshPresence(){
+ if(!activeUser)return;
+ try{
+  const {data:{session}}=await supabase.auth.getSession();
+  if(!session?.access_token)return;
+  const response=await fetch(RELAY_HTTP+'/presence',{headers:{Authorization:'Bearer '+session.access_token},cache:'no-store'});
+  const data=await response.json();
+  paintPresence(data);
+ }catch(error){
+  const badge=$('device-online-badge');
+  if(badge){badge.textContent='● STATUS INDISPONÍVEL';badge.className='status offline';}
+  $('device-diagnostic').textContent='Diagnóstico: não foi possível consultar presença no relay ('+(error.message||'falha de rede')+').';
+ }
+}
+function startPresencePolling(){
+ if(presenceInterval)clearInterval(presenceInterval);
+ refreshPresence();
+ presenceInterval=setInterval(refreshPresence,5000);
+}
 function logAction(text){const list=$('action-log');if(!list)return;const item=document.createElement('li');item.textContent=new Date().toLocaleTimeString('pt-BR')+' — '+text;list.prepend(item);while(list.children.length>30)list.lastElementChild.remove();}
 function updateFrameHealth(){const age=lastFrameAt?Math.max(0,Math.round((Date.now()-lastFrameAt)/1000)):null;const el=$('frame-health');if(!el)return;if(!relaySocket||relaySocket.readyState!==WebSocket.OPEN){el.textContent='Imagem: desconectada';el.dataset.state='offline';return;}if(!lastFrameAt){el.textContent='Imagem: aguardando primeiro quadro…';el.dataset.state='waiting';return;}if(age>3){el.textContent='Imagem desatualizada há '+age+' s — não capture nem role ainda.';el.dataset.state='stale';return;}el.textContent=(holdFrame?'Quadro congelado para conferência':'Imagem ao vivo e atualizada')+' · '+frameCount+' quadros recebidos'+(age>0?' · há '+age+' s':'');el.dataset.state=holdFrame?'held':'live';}
 setInterval(updateFrameHealth,1000);
@@ -30,7 +65,7 @@ function handleAndroidSignal(signal){
   androidAccepted=true;
   if(requestTimer)clearTimeout(requestTimer);
   notice('Solicitação aceita no Android. Preparando a transmissão...');
-  frameTimer=setTimeout(()=>{if(!lastFrameUrl)notice('O Android aceitou, mas a imagem não chegou. Confira a autorização de captura e o relay no celular.');},25000);
+  frameTimer=setTimeout(()=>{if(!lastFrameUrl)notice(lastAndroidDiagnostic?'O Android não enviou imagem: '+lastAndroidDiagnostic.code+' — '+lastAndroidDiagnostic.message:'O Android aceitou, mas não chegou diagnóstico do serviço. Verifique se o APK está ONLINE e se a autorização de captura continua ativa.');},25000);
  }else if(signal.type==='rejected'){
   clearRemoteTimers();
   notice('A solicitação foi recusada no Android.');
@@ -62,7 +97,9 @@ async function startRemote(){
     if(typeof event.data==='string'){
      const msg=JSON.parse(event.data);
      if(msg.type==='ready'){clearTimeout(timeout);$('remote-text-form').hidden=false;notice('Canal seguro conectado. Aguardando o Android aceitar a transmissão...');resolve();}
-     else if(msg.type==='error')notice('Relay: '+(msg.message||'erro'));
+     else if(msg.type==='device_status'){paintPresence(msg);}
+     else if(msg.type==='diagnostic'){lastAndroidDiagnostic=msg;paintPresence({online:true,version:$('device-presence').textContent.match(/APK: ([^ ·]+)/)?.[1]||'não informado',accessibility:$('device-presence').textContent.includes('Acessibilidade: ATIVA'),capture:$('device-presence').textContent.includes('Captura: ATIVA'),seenAt:new Date().toISOString(),diagnostic:msg});}
+     else if(msg.type==='error')notice('Relay ['+(msg.code||'ERRO')+']: '+(msg.message||'erro'));
     }else if(event.data instanceof ArrayBuffer){
      const frame=new Blob([event.data],{type:'image/jpeg'});
      const url=URL.createObjectURL(frame),screen=$('screen');
@@ -179,6 +216,6 @@ $('remote-keyboard').querySelectorAll('[data-key]').forEach(button=>button.addEv
 $('remote-text-form').addEventListener('submit',e=>{e.preventDefault();sendText();});
 $('freeze-frame').addEventListener('click',freezeFrame);
 $('resume-live').addEventListener('click',resumeLive);
-async function renderSession(session){const signedIn=!!session?.user&&mode!=='recovery';authPanel.hidden=signedIn;dashboard.hidden=!signedIn;$('auth-status').textContent=signedIn?'● Conta conectada':'● Não conectado';$('auth-status').className='status '+(signedIn?'online':'offline');activeUser=session?.user||null;if(signedIn){$('user-email').textContent=session.user.email||'Conta autenticada';await loadDevices(session.user);}else{await stopRemote();}}
+async function renderSession(session){const signedIn=!!session?.user&&mode!=='recovery';authPanel.hidden=signedIn;dashboard.hidden=!signedIn;$('auth-status').textContent=signedIn?'● Conta conectada':'● Não conectado';$('auth-status').className='status '+(signedIn?'online':'offline');activeUser=session?.user||null;if(signedIn){$('user-email').textContent=session.user.email||'Conta autenticada';await loadDevices(session.user);startPresencePolling();}else{if(presenceInterval)clearInterval(presenceInterval);presenceInterval=null;paintPresence({online:false});await stopRemote();}}
 supabase.auth.onAuthStateChange((event,session)=>{if(event==='PASSWORD_RECOVERY'){authPanel.hidden=false;dashboard.hidden=true;setMode('recovery');message('Link validado. Agora escolha sua nova senha.');}queueMicrotask(()=>renderSession(session));});
 const {data:{session}}=await supabase.auth.getSession();await renderSession(session);

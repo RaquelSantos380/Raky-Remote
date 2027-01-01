@@ -69,6 +69,7 @@ async function startRemote(){
      clearRemoteTimers();
      $('remote-controls').hidden=false;
      $('remote-text-form').hidden=false;
+     $('remote-keyboard-toggle').hidden=false;
      notice('Tela do Android ao vivo.');
     }
    };
@@ -91,7 +92,7 @@ async function stopRemote(){
  if(relaySocket){try{relaySocket.close(1000,'user disconnected');}catch{}relaySocket=null;}
  if(channel){try{await supabase.removeChannel(channel);}catch{}channel=null;}
  if(lastFrameUrl){URL.revokeObjectURL(lastFrameUrl);lastFrameUrl=null;}lastFrameAt=0;frameCount=0;updateFrameHealth();
- $('remote-controls').hidden=true;$('remote-text-form').hidden=true;$('screen').removeAttribute('src');$('placeholder').hidden=false;notice('Desconectado.');
+ $('remote-controls').hidden=true;$('remote-text-form').hidden=true;$('remote-keyboard-toggle').hidden=true;$('remote-keyboard').hidden=true;$('remote-keyboard-toggle').textContent='Mostrar teclado';$('screen').removeAttribute('src');$('placeholder').hidden=false;notice('Desconectado.');
 }
 function sendControl(payload){
  if(!relaySocket||relaySocket.readyState!==WebSocket.OPEN)return notice('O controle ainda não está conectado.');
@@ -159,6 +160,16 @@ $('start-remote').addEventListener('click',startRemote);
 $('stop-remote').addEventListener('click',stopRemote);
 $('remote-controls').querySelectorAll('[data-control]').forEach(b=>b.addEventListener('click',()=>{const action=b.dataset.control;if(action==='scroll_down'||action==='scroll_up'){if(Date.now()<scrollLockedUntil)return;scrollLockedUntil=Date.now()+1100;b.disabled=true;setTimeout(()=>{b.disabled=false;},1100);}sendControl({type:'control',action});}));
 $('send-remote-text').addEventListener('click',sendText);
+$('remote-keyboard-toggle').addEventListener('click',()=>{
+ const panel=$('remote-keyboard'),show=panel.hidden;
+ panel.hidden=!show;
+ $('remote-keyboard-toggle').textContent=show?'Ocultar teclado':'Mostrar teclado';
+});
+$('remote-keyboard').querySelectorAll('[data-key]').forEach(button=>button.addEventListener('click',()=>{
+ const key=button.dataset.key;
+ if(!relaySocket||relaySocket.readyState!==WebSocket.OPEN)return notice('Conecte o Android antes de usar o teclado.');
+ sendControl({type:'control',action:'key',key});
+}));
 $('remote-text-form').addEventListener('submit',e=>{e.preventDefault();sendText();});
 $('freeze-frame').addEventListener('click',freezeFrame);
 $('resume-live').addEventListener('click',resumeLive);

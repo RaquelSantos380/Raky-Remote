@@ -40,12 +40,36 @@ class RemoteAccessibilityService : AccessibilityService() {
                         }
                     }
                     "text" -> service.pasteIntoFocusedField(json.optString("text"))
+                    "key" -> service.handleVirtualKey(json.optString("key"))
                     "back" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
                     "home" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
                     "scroll_up" -> service.swipe(0.5f, 0.78f, 0.5f, 0.28f)
                     "scroll_down" -> service.swipe(0.5f, 0.28f, 0.5f, 0.78f)
                 }
             }
+        }
+    }
+
+    private fun handleVirtualKey(key: String) {
+        val target = rootInActiveWindow?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT) ?: return
+        when (key) {
+            "backspace" -> {
+                val current = target.text?.toString() ?: return
+                val start = target.textSelectionStart.coerceAtLeast(0)
+                val end = target.textSelectionEnd.coerceAtLeast(0)
+                val from = minOf(start, end).coerceIn(0, current.length)
+                val to = maxOf(start, end).coerceIn(0, current.length)
+                if (from == 0 && to == 0) return
+                val removeFrom = if (from == to) (from - 1).coerceAtLeast(0) else from
+                val updated = current.removeRange(removeFrom, to)
+                val args = android.os.Bundle().apply {
+                    putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, updated)
+                }
+                target.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            }
+            "enter" -> target.performAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            "space" -> pasteIntoFocusedField(" ")
+            else -> if (key.length == 1) pasteIntoFocusedField(key)
         }
     }
 

@@ -100,6 +100,7 @@ async function stopRemote(){
 function sendControl(payload){
  if(!relaySocket||relaySocket.readyState!==WebSocket.OPEN)return notice('O controle ainda não está conectado.');
  relaySocket.send(JSON.stringify(payload));
+ if(payload.action && payload.action!=='touch' && payload.action!=='text' && payload.action!=='key')logAction('Comando enviado: '+payload.action+'.');
 }
 function screenPoint(event,clampOutside=false){
  const screen=$('screen'),container=$('screen-container'),rect=container.getBoundingClientRect();
